@@ -2,6 +2,16 @@
 
 All notable changes to ProofPipe are documented in this file.
 
+## [1.30.0] — 2026-12-12
+
+### Added
+- **Native Windows Tray Host & Loopback Control Endpoints (`scripts/tray.cs`, `server.js`, `server/browser.js`, `API.md`)**: Added a compiled C# WinForms tray executable (`scripts/tray.cs`, built on demand via built-in `.NET` `csc.exe` into `%LOCALAPPDATA%\ProofPipe\ProofPipeTray.exe`) featuring `SetProcessDPIAware()`, `SetForegroundWindow` menu focus/dismissal, adaptive Windows dark/light menu theme, single left-click workbench launch, background SSE `/events` live status sync without UI-thread freezing, and `Local\ProofPipeWindowsTrayOpen` second-launch focus signaling. Added loopback-only `POST /api/open` (honoring `settings.browser`) and `POST /api/shutdown` (clean Fastify/SQLite/lockfile exit on Windows).
+
+### Fixed
+- **Windows Launcher, HTTPS Probing & Fallback Tray (`ProofPipe.vbs`, `ProofPipe.bat`, `scripts/tray.ps1`, `scripts/daemon.js`)**: Eliminated blocking UI-thread HTTP polling in `scripts/tray.ps1` using a background PowerShell runspace, added pinned `data/cert.pem` validation for local HTTPS probes across `daemon.js` and the tray, switched `stopDaemon` to graceful `/api/shutdown` before forced termination, increased daemon boot timeout to 30s, made double-clicking `ProofPipe.vbs` / `ProofPipe.bat` open/focus the workbench (while `--autostart` stays tray-only), resolved `node.exe` reliably outside shell `PATH`, and fixed POSIX `path.posix.join` in `buildAutostartSpec`.
+
+---
+
 ## [1.29.0] — 2026-12-09
 
 ### Added

@@ -34,7 +34,7 @@ npm start
 ## Scripts
 
 - `npm start` — Start the server (preloads `scripts/threadpool.cjs` to set `UV_THREADPOOL_SIZE=16` before libuv initializes).
-- `npm run daemon -- <start|stop|restart|status|logs|tray|autostart>` — Manage the detached background daemon and OS login autostart (on Windows, double-click `ProofPipe.vbs` for zero-console tray-only mode, or run `ProofPipe.bat --console` for a foreground terminal).
+- `npm run daemon -- <start|stop|restart|status|open|logs|tray|autostart>` — Manage the detached background daemon and OS login autostart (on Windows, double-click `ProofPipe.vbs` for zero-console tray + workbench launch, pass `--autostart` / `--tray-only` to stay in the tray, or run `ProofPipe.bat --console` for a foreground terminal).
 - `npm test` — Run all automated test suites (`node --test "test/*.test.js"`).
 - `npm run build` / `npm run lint` — Run ESLint across server, client, extension, dev utilities, and test files.
 - `npm run icons` — Regenerate PNG icon assets from source vector primitives.

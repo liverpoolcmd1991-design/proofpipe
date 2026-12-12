@@ -85,10 +85,18 @@ test('buildAutostartSpec covers win32 registry, linux XDG desktop, and darwin la
   assert.match(darwin.content, /proof&amp;pipe/, 'XML special characters in paths are escaped');
 });
 
-test('ProofPipe.vbs & tray.ps1 declare silent zero-CLI launch and WinForms tooltip cap', () => {
+test('ProofPipe.vbs, tray.cs & tray.ps1 declare silent zero-CLI launch, IPC focus, DPI/foreground handling, and WinForms tooltip cap', () => {
   const vbs = fs.readFileSync(path.join(APP, 'ProofPipe.vbs'), 'utf8');
+  assert.match(vbs, /scripts\\tray\.cs/);
   assert.match(vbs, /scripts\\tray\.ps1/);
   assert.match(vbs, /\.Run\s+cmd,\s*0,\s*False/);
+
+  const cs = fs.readFileSync(path.join(APP, 'scripts', 'tray.cs'), 'utf8');
+  assert.match(cs, /Local\\ProofPipeWindowsTray/);
+  assert.match(cs, /Local\\ProofPipeWindowsTrayOpen/);
+  assert.match(cs, /SetForegroundWindow/);
+  assert.match(cs, /SetProcessDPIAware/);
+  assert.match(cs, /tip\.Length > 63/);
 
   const ps1 = fs.readFileSync(path.join(APP, 'scripts', 'tray.ps1'), 'utf8');
   assert.match(ps1, /Local\\ProofPipeWindowsTray/);
@@ -120,6 +128,7 @@ test('daemon start -> status -> stop lifecycle works against isolated data dir a
     const stopped = await stopDaemon({ env });
     assert.equal(stopped.stopped, true);
     assert.equal(stopped.wasRunning, true);
+    assert.equal(stopped.forced, undefined, 'stopDaemon shuts down gracefully via /api/shutdown without forced kill');
 
     const after = await getStatus(env);
     assert.equal(after.running, false);

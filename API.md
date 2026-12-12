@@ -115,10 +115,16 @@ Returns LAN IPv4 addresses, port, and scheme (`{ "ips": [...], "port": 8787, "sc
 Returns server version, capture count and byte usage, capture storage cap, file count/bytes/`cap`/`maxFileBytes`, active media directory, phone presence status, and the 3 most recent arrivals.
 
 ### `GET /api/version`
-Returns `{ "version": "v1.29.0" }`.
+Returns `{ "version": "v1.30.0" }`.
 
 ### `POST /api/open-latest`
 Broadcasts an `open-latest` event and opens the newest capture on the host PC.
+
+### `POST /api/open`
+Loopback-only helper that opens the ProofPipe desktop workbench in the configured browser (`settings.browser`) on the host PC.
+
+### `POST /api/shutdown`
+Loopback-only helper used by the background daemon CLI and Windows tray to trigger graceful Fastify/SQLite/lockfile shutdown (`{ "pid"?: number }`).
 
 ### `GET /api/settings`
 Returns the aggregated server settings bundle (`version`, `autoPaste`, `autoCleanup`, `filesInbox`, `quality`, `storageCap`, `filesCap`, `maxFileBytes`, `retention`, `inboxDir`, `mediaDir`, `browser`).

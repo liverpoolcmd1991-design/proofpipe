@@ -512,9 +512,20 @@ const { runRetentionSweep, runAutoCleanup, runFileCleanup, removeCaptureRow, rem
 defaultMaxStoreMB = cleanup.defaultMaxStoreMB;
 defaultMaxFilesMB = cleanup.defaultMaxFilesMB;
 
+const isLoopbackReq = req => {
+  const ip = String(req.ip || '').replace(/^::ffff:/, '');
+  return ip === '127.0.0.1' || ip === '::1';
+};
+
 registerMediaDir(app, { settings, saveSettings, csrfSafe, DATA, adoptMediaDir, currentMediaBase });
 registerBackup(app, { csrfSafe, DATA, SETTINGS_FILE: settingsFile, currentMediaBase, db });
-const { openHarness } = registerBrowser(app, { settings, saveSettings, csrfSafe });
+const { openHarness } = registerBrowser(app, {
+  settings,
+  saveSettings,
+  csrfSafe,
+  isLoopback: isLoopbackReq,
+  getHarnessUrl: () => `${SCHEME}://localhost:${PORT}`,
+});
 
 const store = createStore({
   sharp, settings, stmts, db, bytes, notify, logEvent, autoCaptureIds, paths: currentMediaBase,
@@ -580,8 +591,10 @@ app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
   }
 }).catch(e => { console.error('LISTEN FAILED:', e); process.exit(1); });
 
-process.on('exit', releaseLock);
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => {
+let shuttingDown = false;
+function gracefulShutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log('\nShutting down...');
   releaseLock();
   filesApi.cleanupPendingChunks();
@@ -592,4 +605,18 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => {
     clearTimeout(hardExit);
     process.exit(0);
   })();
+}
+
+app.post('/api/shutdown', (req, reply) => {
+  if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
+  if (!isLoopbackReq(req)) return reply.code(403).send({ error: 'available from this PC only' });
+  const reqPid = req.body && req.body.pid != null ? Number(req.body.pid) : null;
+  if (reqPid != null && reqPid !== process.pid) {
+    return reply.code(409).send({ error: 'pid mismatch', pid: process.pid });
+  }
+  reply.send({ ok: true, pid: process.pid });
+  setImmediate(gracefulShutdown);
 });
+
+process.on('exit', releaseLock);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, gracefulShutdown);

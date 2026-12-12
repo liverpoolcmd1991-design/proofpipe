@@ -150,9 +150,9 @@ export function resolveAutoTarget(pick, isPresent = () => false) {
 }
 
 export function registerBrowser(app, ctx) {
-  const { settings, saveSettings, csrfSafe } = ctx;
+  const { settings, saveSettings, csrfSafe, isLoopback, getHarnessUrl } = ctx;
 
-  // ---------- launcher browser choice (which browser the .bat opens) ----------
+  // ---------- launcher browser choice (which browser the launcher opens) ----------
   app.get('/api/browsers', async () => {
     const browsers = await detectBrowsers();
     // a stored pick whose browser was uninstalled reports 'default' (the
@@ -173,13 +173,10 @@ export function registerBrowser(app, ctx) {
     return { ok: true, browser: settings.browser };
   });
 
-  // ---------- harness opener (called by server.js after listen) ----------
-  // Windows-only by design: the .bat launcher is the only caller (it sets
-  // PP_OPEN_BROWSER=1), so `npm start` and tests never pop a browser.
+  // ---------- harness opener (called by server.js and local tray/daemon launchers) ----------
   async function openHarness(url) {
-    if (process.platform !== 'win32') return { opened: false, reason: 'not windows' };
     const choice = settings.browser || 'default';
-    if (choice !== 'default') {
+    if (process.platform === 'win32' && choice !== 'default') {
       const list = await detectBrowsers();
       const hit = list.find(b => b.id === choice);
       if (hit) {
@@ -193,9 +190,12 @@ export function registerBrowser(app, ctx) {
       }
       console.warn(`ProofPipe: browser '${choice}' not found — opening the default browser instead`);
     }
-    // default: `start` is a cmd.exe builtin that resolves the OS default browser
     try {
-      const child = spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = process.platform === 'win32'
+        ? spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true })
+        : process.platform === 'darwin'
+          ? spawn('open', [url], { detached: true, stdio: 'ignore' })
+          : spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
       child.unref();
       return { opened: true, browser: 'default' };
     } catch (e) {
@@ -203,6 +203,13 @@ export function registerBrowser(app, ctx) {
       return { opened: false, reason: String(e?.message || e) };
     }
   }
+
+  app.post('/api/open', async (req, reply) => {
+    if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
+    if (isLoopback && !isLoopback(req)) return reply.code(403).send({ error: 'available from this PC only' });
+    const url = typeof getHarnessUrl === 'function' ? getHarnessUrl() : `http://localhost:${Number(process.env.PORT) || 8787}`;
+    return openHarness(url);
+  });
 
   return { openHarness };
 }

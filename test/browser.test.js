@@ -217,3 +217,11 @@ test('autoTarget falls back to default when the picked browser has no live exten
 
   await postBrowser('default'); // restore for any later test
 });
+
+test('POST /api/open enforces CSRF protection', async () => {
+  const r = await fetch(`${BASE}/api/open`, {
+    method: 'POST',
+    headers: { Origin: 'https://evil.example' },
+  });
+  assert.equal(r.status, 403);
+});

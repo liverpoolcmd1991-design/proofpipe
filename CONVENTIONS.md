@@ -29,7 +29,7 @@ This document defines the directory layout, architectural boundaries, and coding
 | `public/queue.js` | Pure retry/backoff state machine shared by the phone offline outbox and unit tests. |
 | `public/sw.js` | Service worker for the phone PWA shell. |
 | `extension/` | Chromium Manifest V3 extension (`background.js`, `offscreen.js`, `discovery.js`, `tray-ui.js`, `content.js`, `paste-logic.js`, `files.js`, `popup.js`, `toPng.js`). |
-| `scripts/` | Cross-platform background daemon CLI (`daemon.js`), Windows system tray launcher (`tray.ps1`, `ProofPipe.vbs`, `ProofPipe.bat`), threadpool preload, and build/test helpers. |
+| `scripts/` | Cross-platform background daemon CLI (`daemon.js`), Windows system tray (`tray.cs`, `tray.ps1`, `ProofPipe.vbs`, `ProofPipe.bat`), threadpool preload, and build/test helpers. |
 | `test/*.test.js` | Node.js built-in test runner suites (`node --test`). |
 
 ## 2. Server & Storage Rules

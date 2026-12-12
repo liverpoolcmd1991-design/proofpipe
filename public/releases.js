@@ -2,6 +2,18 @@
 // Keep this array ordered newest-first with `v<package.json version>` at index 0.
 const PP_RELEASES = [
   {
+    version: 'v1.30.0',
+    date: '2026-12',
+    headline: 'Native Windows Tray Host, Non-Blocking SSE Sync & Reliable Launcher Pipeline',
+    changes: [
+      {
+        scope: 'server',
+        title: 'Compiled Native Windows Tray, Graceful Shutdown & Self-Signed HTTPS Daemon Support',
+        detail: 'Added a native C# WinForms tray host (scripts/tray.cs) compiled on demand by ProofPipe.vbs with DPI awareness, SetForegroundWindow menu dismissal, dark/light adaptive menu rendering, single left-click workbench opening, non-blocking SSE (/events) background sync, second-launch IPC focus signaling, and PowerShell fallback (scripts/tray.ps1). Added loopback POST /api/open (honoring settings.browser) and POST /api/shutdown (for clean Windows WAL checkpoint/lockfile exit), pinned self-signed cert.pem trust in daemon.js and the tray, raised daemon startup timeout to 30s, and fixed cross-platform POSIX autostart paths.',
+      },
+    ],
+  },
+  {
     version: 'v1.29.0',
     date: '2026-12',
     headline: 'High-Speed Heavy File Transfers, End-to-End File UX & Refined Background Warp',

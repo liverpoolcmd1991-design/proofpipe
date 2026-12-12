@@ -8,7 +8,7 @@ let autoPaste = false;
 
 // ---------- universal transfer-quality reduction (server setting) ----------
 const QUALITY_KEY = 'pp_quality';
-const settings = { qualityReduce: false, qualityLevel: 80, maxPixels: 0 };
+const settings = { qualityReduce: false, qualityLevel: 80, maxPixels: 0, maxFileBytes: 0 };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(QUALITY_KEY) || '{}')); } catch {}
 function saveQualityLocal() {
   try { localStorage.setItem(QUALITY_KEY, JSON.stringify({
@@ -1064,6 +1064,14 @@ async function handleFiles(files) {
         const result = await upload(job.blob, { auto: job.tile.auto, dedupeKey: job.dedupeKey, onProgress: p => transferProgress(tid, p) });
         markSent(job.tile.el, result);
       } catch (e) {
+        if (e && e.status === 413) {
+          if (job.tile.el.isConnected) {
+            job.tile.el.classList.add('failed');
+            setTileState(job.tile.el, 'too large');
+          }
+          flash(e.message || 'Photo is too large to send');
+          continue;
+        }
         if (e && e.status === 429) last429 = Date.now();
         const key = await outboxAdd(job.blob, null, job.tile.auto, job.dedupeKey);
         if (key) job.tile.outboxKey = key;
@@ -1407,9 +1415,11 @@ function buildTextChip(t, seenFiles) {
     img.onerror = () => {
       if (thumbTries < 12) {
         thumbTries++;
-        setTimeout(() => { img.src = thumbUrl(); }, Math.min(5000, 400 * thumbTries));
+        const attempt = thumbTries;
+        setTimeout(() => { if (img.isConnected) img.src = `${thumbUrl()}?retry=${attempt}`; }, Math.min(5000, 400 * attempt));
         return;
       }
+      if (!img.isConnected) return;
       const ph = document.createElement('span');
       ph.className = 'chip-thumb-missing'; img.replaceWith(ph);
     };
@@ -1820,6 +1830,9 @@ function applyServerSettings(s) {
     applyQualityPayload(s.quality);
     qualityUI();
   }
+  if (Number.isFinite(Number(s.maxFileBytes)) && Number(s.maxFileBytes) > 0) {
+    settings.maxFileBytes = Number(s.maxFileBytes);
+  }
 }
 async function loadSettings() {
   try {
@@ -1856,6 +1869,38 @@ const openViewer = item => viewer.openViewer(item);
 const openViewerRemote = item => viewer.openViewerRemote(item);
 const hideViewer = () => viewer.hideViewer();
 
+// Ref-counted Screen Wake Lock so long file uploads stay awake on mobile.
+let wakeLockRefs = 0;
+let wakeLockSentinel = null;
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (wakeLockSentinel) return;
+  try {
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+  } catch {}
+}
+async function acquireWakeLock() {
+  wakeLockRefs++;
+  await requestWakeLock();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseWakeLock();
+  };
+}
+function releaseWakeLock() {
+  wakeLockRefs = Math.max(0, wakeLockRefs - 1);
+  if (wakeLockRefs === 0 && wakeLockSentinel) {
+    try { wakeLockSentinel.release(); } catch {}
+    wakeLockSentinel = null;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wakeLockRefs > 0) requestWakeLock();
+});
+
 const phoneFiles = PPPhoneFiles.create({
   $,
   SERVER,
@@ -1884,6 +1929,10 @@ const phoneFiles = PPPhoneFiles.create({
   getUndoLane: () => undoPending && undoPending.lane,
   chipHHMM,
   chipTimestamp,
+  getMaxFileBytes: () => settings.maxFileBytes,
+  acquireWakeLock,
+  releaseWakeLock,
+  phoneConfirm,
 });
 const xferFiles = phoneFiles.xferFiles;
 const fqueueCount = () => phoneFiles.fqueueCount();
@@ -1898,6 +1947,8 @@ function updateInbox() {
   const hasText = !ti.classList.contains('hidden') && ti.childElementCount > 0;
   const hasFiles = !fl.classList.contains('hidden') && fl.childElementCount > 0;
   box.classList.toggle('hidden', !(hasText || hasFiles));
+  const fsub = $('#files-subheading');
+  if (fsub) fsub.classList.toggle('hidden', !hasFiles);
   const hint = $('#chip-hint');
   if (hint) {
     hint.classList.toggle('hidden',
@@ -1962,7 +2013,7 @@ try {
     }
     if (m.type === 'file' && m.row && m.row.id != null) {
       phoneFiles.bumpVersion(m.row.id);
-      xferFiles.unshift(m.row);
+      if (!xferFiles.some(f => f.id === m.row.id)) xferFiles.unshift(m.row);
       if (phoneFiles.undoIsFile()) filesDirty = true; else renderFiles(xferFiles);
       if (m.row.dir === 'pc') flash(`${m.row.name} — from your PC`);
     }
@@ -1978,7 +2029,7 @@ try {
       loadFiles(true);
     }
     if (m.type === 'capture' || m.type === 'capture-ready') {
-      recentVersion = Math.max(recentVersion, Number(m.capture.id) || 0);
+      recentVersion = Math.max(recentVersion, Number(m.capture?.id) || 0);
     }
     if (m.type === 'capture-updated' && m.capture?.id != null) {
       const existing = recentItems.find(i => i.id === m.capture.id);
@@ -2237,9 +2288,10 @@ $('#clear-pc').onclick = async () => {
   }
   pcMediaItems.length = 0;
   const box = $('#text-in');
-  box.innerHTML = '';
+  box.replaceChildren();
   box.classList.add('hidden');
   delete box.dataset.all;
+  textRenderSignature = '';
   $('#text-load-more')?.classList.add('hidden');
   flash('PC captures cleared');
 };
@@ -2482,17 +2534,17 @@ function initPhoneLiquidEffects() {
       const nx = prox > 0.005 ? clamp((cx - px) / (r.width * 0.5 + 34), -1.2, 1.2) : 0;
       const ny = prox > 0.005 ? clamp((cy - py) / (r.height * 0.5 + 34), -1.2, 1.2) : 0;
 
-      const tRx = -ny * 2.4 * prox, tRy = nx * 2.4 * prox;
-      const tSkx = nx * ny * 0.65 * prox, tSky = -nx * ny * 0.42 * prox;
-      const tTx = nx * 2.4 * prox, tTy = ny * 2.4 * prox;
-      const tS = 1 + 0.005 * prox - p.press * 0.012;
-      const tGlow = dE2 === 0 ? prox : prox * 0.65;
+      const tRx = -ny * 1.65 * prox, tRy = nx * 1.65 * prox;
+      const tSkx = nx * ny * 0.42 * prox, tSky = -nx * ny * 0.28 * prox;
+      const tTx = nx * 1.6 * prox, tTy = ny * 1.6 * prox;
+      const tS = 1 + 0.0032 * prox - p.press * 0.008;
+      const tGlow = (dE2 === 0 ? prox : prox * 0.6) * 0.72;
 
-      p.rx += (tRx - p.rx) * 0.44; p.ry += (tRy - p.ry) * 0.44;
-      p.skx += (tSkx - p.skx) * 0.44; p.sky += (tSky - p.sky) * 0.44;
-      p.tx += (tTx - p.tx) * 0.44; p.ty += (tTy - p.ty) * 0.44;
-      p.s += (tS - p.s) * 0.48; p.glow += (tGlow - p.glow) * 0.42;
-      p.press *= 0.72; if (p.press < 0.004) p.press = 0;
+      p.rx += (tRx - p.rx) * 0.58; p.ry += (tRy - p.ry) * 0.58;
+      p.skx += (tSkx - p.skx) * 0.58; p.sky += (tSky - p.sky) * 0.58;
+      p.tx += (tTx - p.tx) * 0.58; p.ty += (tTy - p.ty) * 0.58;
+      p.s += (tS - p.s) * 0.6; p.glow += (tGlow - p.glow) * 0.56;
+      p.press *= 0.65; if (p.press < 0.004) p.press = 0;
 
       const settled = Math.abs(p.rx - tRx) < 0.02 && Math.abs(p.ry - tRy) < 0.02 &&
         Math.abs(p.tx - tTx) < 0.03 && Math.abs(p.ty - tTy) < 0.03 &&
@@ -2532,13 +2584,13 @@ function initPhoneLiquidEffects() {
   const drawFrame = now => {
     ctx.clearRect(0, 0, w, h);
     for (let i = ripples.length - 1; i >= 0; i--) {
-      if (now - ripples[i].t0 > 520) ripples.splice(i, 1);
+      if (now - ripples[i].t0 > 320) ripples.splice(i, 1);
     }
     if (str > 0.01) {
-      const rx = 140;
+      const rx = 122;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
-      g.addColorStop(0, `rgba(100, 210, 255, ${(0.12 * str).toFixed(4)})`);
-      g.addColorStop(0.55, `rgba(10, 132, 255, ${(0.05 * str).toFixed(4)})`);
+      g.addColorStop(0, `rgba(100, 210, 255, ${(0.05 * str).toFixed(4)})`);
+      g.addColorStop(0.55, `rgba(10, 132, 255, ${(0.02 * str).toFixed(4)})`);
       g.addColorStop(1, 'rgba(10, 132, 255, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(Math.max(0, cx - rx), Math.max(0, cy - rx), rx * 2, rx * 2);
@@ -2546,10 +2598,10 @@ function initPhoneLiquidEffects() {
     const STEP = 42;
     const cols = Math.ceil(w / STEP) + 2;
     const rows = Math.ceil(h / STEP) + 2;
-    const r2 = 100 * 100;
+    const r2 = 90 * 90;
     const activeRipples = ripples.map(rp => {
-      const age = (now - rp.t0) / 520;
-      return { x: rp.x, y: rp.y, radius: age * 180, decay: (1 - age) * (1 - age) };
+      const age = (now - rp.t0) / 320;
+      return { x: rp.x, y: rp.y, radius: age * 165, decay: (1 - age) * (1 - age) };
     });
     const pts = new Array(rows * cols);
     for (let r = 0; r < rows; r++) {
@@ -2561,25 +2613,25 @@ function initPhoneLiquidEffects() {
           const dx = gx - cx, dy = gy - cy, d2 = dx * dx + dy * dy;
           if (d2 < r2 && d2 > 0.01) {
             const dist = Math.sqrt(d2);
-            const f = Math.exp(-d2 / (52 * 52));
-            const p = 20 * str * f * (1 - Math.exp(-dist / 16));
+            const f = Math.exp(-d2 / (46 * 46));
+            const p = 9 * str * f * (1 - Math.exp(-dist / 14));
             ox += (dx / dist) * p; oy += (dy / dist) * p; glow = f * str;
           }
         }
         for (let i = 0; i < activeRipples.length; i++) {
           const rp = activeRipples[i], dx = gx - rp.x, dy = gy - rp.y, dist = Math.hypot(dx, dy);
           const band = dist - rp.radius;
-          if (Math.abs(band) < 50 && dist > 1) {
-            const wv = Math.cos((band / 50) * Math.PI * 0.5);
-            const amp = 14 * rp.decay * wv * Math.sin(band * 0.13);
-            ox += (dx / dist) * amp; oy += (dy / dist) * amp; glow = Math.max(glow, rp.decay * wv * 0.8);
+          if (Math.abs(band) < 42 && dist > 1) {
+            const wv = Math.cos((band / 42) * Math.PI * 0.5);
+            const amp = 6.5 * rp.decay * wv * Math.sin(band * 0.14);
+            ox += (dx / dist) * amp; oy += (dy / dist) * amp; glow = Math.max(glow, rp.decay * wv * 0.65);
           }
         }
         pts[r * cols + c] = [gx + ox, gy + oy, glow];
       }
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(130, 195, 255, 0.045)';
+    ctx.strokeStyle = 'rgba(130, 195, 255, 0.03)';
     ctx.beginPath();
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -2599,7 +2651,7 @@ function initPhoneLiquidEffects() {
         const p0 = pts[r * cols + c], pR = pts[r * cols + c + 1], pD = pts[(r + 1) * cols + c];
         const gm = Math.max(p0[2], pR[2], pD[2]);
         if (gm < 0.04) continue;
-        ctx.strokeStyle = `rgba(130, 224, 255, ${(gm * 0.32).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(130, 224, 255, ${(gm * 0.14).toFixed(3)})`;
         ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(pR[0], pR[1]);
         ctx.moveTo(p0[0], p0[1]); ctx.lineTo(pD[0], pD[1]); ctx.stroke();
       }
@@ -2608,7 +2660,7 @@ function initPhoneLiquidEffects() {
   const tick = now => {
     raf = 0;
     const dx = tx - cx, dy = ty - cy, ds = tStr - str;
-    cx += dx * 0.5; cy += dy * 0.5; str += ds * 0.36;
+    cx += dx * 0.76; cy += dy * 0.76; str += ds * 0.58;
     drawFrame(now);
     const moving = updatePanels();
     if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25 || Math.abs(ds) > 0.01 || ripples.length || moving) {

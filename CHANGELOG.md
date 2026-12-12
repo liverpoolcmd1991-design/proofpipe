@@ -2,6 +2,29 @@
 
 All notable changes to ProofPipe are documented in this file.
 
+## [1.29.0] — 2026-12-09
+
+### Added
+- **High-Speed Heavy File Transfer Pipeline (`server.js`, `server/files.js`, `server/cleanup.js`, `server/settings.js`, `server/captures.js`, `public/shared.js`, `API.md`)**: Bypassed `@fastify/compress` on `/file/:id` and `/media/*` streams so large downloads stream uncompressed at full LAN line rate with exact `Content-Length`, raised stream buffers to 1 MB with active-read deletion tracking, added zero-overhead raw binary uploads (`POST /api/files/raw`) and parallel resumable 8 MB chunked uploads (`POST /api/files/chunked/init`, `PUT /api/files/chunked/:id/:index`, `POST /api/files/chunked/:id/complete`, `DELETE /api/files/chunked/:id`) with `requestTimeout = 0`, switched same-filesystem inbox mirroring to zero-copy hard links (`fs.link` → reflink → copy fallback), expanded `POST /share` + `manifest.webmanifest` to accept any file type into Shared Files, and added `GET/POST /api/files-cap` for configurable Shared Files storage caps.
+- **Desktop Shared Files UX & Settings (`public/index.html`, `public/app.js`, `public/style.css`)**: Added live per-file transfer queue cards (`loaded/total`, `MB/s`, `~ETA`, Cancel, Resume/Retry) synced to `#pc-transfer-pill`, size-aware concurrency, recursive folder upload & drag-and-drop (`Send Folder` + `webkitGetAsEntry`), drop-zone intent over `#files-section`, Shared Files search/direction tabs/custom sort/Select All/pagination, semantic file-type badges, `Open ↗` & LAN `Copy Link` buttons, dual Photos/Files sidebar storage meters, quick-jump header nav, and Settings controls for Shared Files Cap, Inbox Directory, Native Browse, and Export Backup.
+- **Phone Heavy Transfer Cards, Wake Lock & File Actions (`public/phone.html`, `public/phone-files.js`, `public/phone.js`, `public/phone.css`, `public/sw.js`)**: Switched mobile file uploads to raw/parallel-chunked `uploadFileSmart`, added live resumable `#phone-file-transfers` cards, Screen Wake Lock during active transfers, a 50 MB IndexedDB auto-queue cap, semantic file-type badges, `#files-subheading`, and `Share`/`Delete` actions in the file sheet (`proofpipe-v43`).
+- **Extension Files Tab & Quick File Send (`extension/popup.html`, `extension/popup.js`, `extension/background.js`)**: Added a `Files` tab in the Chromium popup with live search, semantic badges, download, LAN link copy, and delete controls, plus a `File` quick-send uploader supporting raw and parallel chunked transfers.
+
+### Changed
+- **Faster, More Subtle Background & Panel Warp (`public/app.js`, `public/phone.js`, `extension/popup.js`)**: Increased pointer tracking and spring-lerp responsiveness while dialing back grid push amplitude, caustic glow intensity, ripple duration, and panel tilt/skew across Desktop, Phone, and Extension surfaces.
+
+---
+
+## [1.28.0] — 2026-11-26
+
+### Fixed
+- **Backend Path Safety, Rotation Accounting & Streaming (`server.js`, `server/mediadir.js`, `server/backup.js`, `server/util.js`, `server/store.js`, `server/captures.js`, `server/files.js`, `server/sse.js`, `server/text.js`, `server/browser.js`)**: Restricted `POST /api/inbox-dir` and `POST /api/media-dir` to loopback clients, fixed cross-drive and exact-directory nesting checks (`isSameOrInside`), enforced explicit absolute backup paths with env-passed PowerShell `-LiteralPath`, capped ultra-long extensions in `sanitizeDisplayName`, fixed `rotateCapture()` byte decrements/temp cleanup/concurrent conflict guards and `thumbFor()` temp cleanup, added `X-Content-Type-Options: nosniff` to `streamFile`, added `reply.hijack()` + CORS header to `/events`, wrapped `/upload` `req.file()` parse/limit errors, ensured inbox directory creation in `saveToInbox`, guarded `regDefaultPath` error settling, and removed redundant `trimTexts` calls on media links.
+- **Desktop Workbench Cleanup & Reliability (`public/index.html`, `public/app.js`)**: Replaced stale `v1.25`/`v1.25.0` placeholders with `__PP_VERSION__`, removed dead hidden `#save-storage-cap`/`#save-retention` buttons and unreachable SSE branches, fixed infinite `img.onerror` retry loops, tracked `hasMoreCaptures` accurately for pagination, preserved message input on send failure, and added error feedback on bulk deletions and phone pinning.
+- **Phone PWA Viewer, Service Worker & Outbox (`public/phone-viewer.js`, `public/sw.js`, `public/phone.js`, `public/phone-files.js`)**: Fixed `flickVelocity()` return shape and inverted horizontal swipe flick sign, excluded `/file/`, `/events`, `/share`, and `/qr.png` from Service Worker caching (`proofpipe-v42`) while limiting navigation caching to `/phone`, stopped queuing `413` over-cap photos/files into IndexedDB, refreshed `#file-queued` immediately when offline files queue, guarded disconnected PC media chip retries with cache-busting query params, deduplicated SSE file inserts, and reset `textRenderSignature` on clear.
+- **Chromium Extension Fixes (`extension/popup.js`, `extension/background.js`, `extension/offscreen.js`)**: Fixed `fetchMediaBlob` SW fallback to unwrap `{ blob }`, awaited `chrome.storage.local` updates before completing `resetHost`, cleared existing context menus before re-registering on reload, and deduplicated overlapping SSE reconnect timers in `offscreen.js`.
+
+---
+
 ## [1.27.0] — 2026-11-15
 
 ### Added

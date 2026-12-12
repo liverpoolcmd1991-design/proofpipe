@@ -139,6 +139,44 @@ async function deleteTextById(id) {
   return await bg({ type: 'deleteText', id });
 }
 
+async function fetchFiles() {
+  const hit = await PPDiscovery.fetchFirst(await candidateBases(), '/api/files?limit=50', undefined, JSON_TIMEOUT_MS);
+  if (hit) { lastKnownHost = hit.base; return await hit.response.json(); }
+  try { return await bg({ type: 'files', limit: 50 }); } catch {}
+  throw new Error('server unreachable');
+}
+
+async function deleteFileById(id) {
+  const hit = await PPDiscovery.fetchFirst(await candidateBases(), `/api/files/${id}`, { method: 'DELETE' }, JSON_TIMEOUT_MS);
+  if (hit) { lastKnownHost = hit.base; return await hit.response.json(); }
+  return await bg({ type: 'deleteFile', id });
+}
+
+let cachedLanOrigin = null;
+async function resolveLanOrigin() {
+  if (cachedLanOrigin) return cachedLanOrigin;
+  try {
+    const hit = await PPDiscovery.fetchFirst(await candidateBases(), '/api/lan', undefined, JSON_TIMEOUT_MS);
+    const data = hit ? await hit.response.json() : await bg({ type: 'lan' });
+    if (data && data.url) {
+      cachedLanOrigin = new URL(data.url).origin;
+      return cachedLanOrigin;
+    }
+  } catch {}
+  return lastKnownHost || `http://127.0.0.1:${PPDiscovery.DEFAULT_PORT}`;
+}
+
+async function resolveServerBase() {
+  if (lastKnownHost) return lastKnownHost;
+  try {
+    const { pp_host } = await chrome.storage?.local?.get('pp_host') || {};
+    if (pp_host) { lastKnownHost = pp_host; return pp_host; }
+  } catch {}
+  const hit = await PPDiscovery.fetchFirst(await candidateBases(), '/api/version', undefined, JSON_TIMEOUT_MS);
+  if (hit) { lastKnownHost = hit.base; return hit.base; }
+  throw new Error('server unreachable');
+}
+
 // object URL of a media file (thumbnail or original) — no dataURL round trip.
 // Cached per popup session: reopening the popup doesn't re-download thumbs.
 // server filename guard: shared module (extension/files.js, loaded before this
@@ -191,8 +229,8 @@ async function fetchMediaBlob(file) {
   const hit = await PPDiscovery.fetchFirst(await candidateBases(), `/media/${safeFile(file)}`, undefined, MEDIA_TIMEOUT_MS);
   if (hit) return await hit.response.blob();
   try {
-    const blob = await bg({ type: 'mediaBlob', file });
-    if (blob instanceof Blob) return blob;
+    const r = await bg({ type: 'mediaBlob', file });
+    if (r && r.blob instanceof Blob) return r.blob;
   } catch {}
   return null;
 }
@@ -263,8 +301,30 @@ async function copyCapture(capture, el) {
 }
 
 let lastCaps = [];
+let lastFiles = [];
 let lastTexts = [];
 let filterQuery = '';
+
+function fmtPopupBytes(b) {
+  const n = Number(b) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function extFileCategory(name, mime) {
+  const ext = String(name || '').split('.').pop().toLowerCase();
+  const m = String(mime || '').toLowerCase();
+  if (/^(mp4|mov|mkv|webm|avi|m4v)$/.test(ext) || m.startsWith('video/')) return { kind: 'video', badge: (ext || 'VID').slice(0, 4).toUpperCase() };
+  if (/^(mp3|wav|flac|aac|ogg|m4a)$/.test(ext) || m.startsWith('audio/')) return { kind: 'audio', badge: (ext || 'AUD').slice(0, 4).toUpperCase() };
+  if (/^(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(ext)) return { kind: 'archive', badge: ext.slice(0, 4).toUpperCase() };
+  if (ext === 'pdf' || m === 'application/pdf') return { kind: 'pdf', badge: 'PDF' };
+  if (/^(doc|docx|xls|xlsx|ppt|pptx|csv|txt|md|rtf)$/.test(ext)) return { kind: 'doc', badge: ext.slice(0, 4).toUpperCase() };
+  if (/^(js|ts|jsx|tsx|py|go|rs|java|c|cpp|h|json|html|css|sh|yml|yaml|xml|sql)$/.test(ext)) return { kind: 'code', badge: ext.slice(0, 4).toUpperCase() };
+  if (/^(png|jpe?g|webp|gif|svg|heic|avif|bmp)$/.test(ext) || m.startsWith('image/')) return { kind: 'image', badge: ext.slice(0, 4).toUpperCase() };
+  return { kind: 'file', badge: (ext && ext.length <= 4 ? ext : 'FILE').toUpperCase() };
+}
 
 function originBadge(originVal) {
   const isPc = originVal === 'pc';
@@ -539,38 +599,163 @@ async function loadTexts() {
   }
 }
 
+// ---------- shared files (phone <-> PC) ----------
+function renderFiles() {
+  const list = $('#list');
+  list.innerHTML = '';
+  if (thumbObserver) thumbObserver.disconnect();
+  if (!lastFiles.length) {
+    list.innerHTML = '<div class="empty">No shared files yet.<br>Click File above or drop files on the workbench.</div>';
+    return;
+  }
+  const q = filterQuery;
+  const rows = q
+    ? lastFiles.filter(f => {
+        let hay = f._searchHay;
+        if (!hay) {
+          const dir = f.dir === 'phone' ? 'phone' : 'pc';
+          const when = f._when || (f._when = popupWhen(f.created_at));
+          hay = f._searchHay = `${f.name || ''} ${dir} ${fmtPopupBytes(f.bytes)} ${when}`.toLowerCase();
+        }
+        return hay.includes(q);
+      })
+    : lastFiles;
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = `No files match "${filterQuery}".`;
+    list.appendChild(empty);
+    return;
+  }
+  for (const f of rows) {
+    const d = document.createElement('div');
+    d.className = 'fitem';
+    d.title = `${f.name} — click to download`;
+    const cat = extFileCategory(f.name, f.mime);
+    const badge = document.createElement('span');
+    badge.className = 'fitem-badge';
+    badge.dataset.kind = cat.kind;
+    badge.textContent = cat.badge;
+
+    const main = document.createElement('div');
+    main.className = 'fitem-main';
+    const nm = document.createElement('div');
+    nm.className = 'fitem-name';
+    nm.textContent = f.name;
+    const meta = document.createElement('div');
+    meta.className = 'fitem-meta';
+    const whenTxt = f._when || (f._when = popupWhen(f.created_at));
+    const metaSpan = document.createElement('span');
+    metaSpan.textContent = `${fmtPopupBytes(f.bytes)}${whenTxt ? ` · ${whenTxt}` : ''}`;
+    meta.append(originBadge(f.dir === 'phone' ? 'phone' : 'pc'), metaSpan);
+    main.append(nm, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'fitem-actions';
+
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.className = 'fitem-link';
+    linkBtn.title = `Copy LAN download link for ${f.name}`;
+    linkBtn.setAttribute('aria-label', `Copy LAN download link for ${f.name}`);
+    const linkIc = document.createElement('i');
+    linkIc.className = 'ic ic-link';
+    linkIc.setAttribute('aria-hidden', 'true');
+    linkBtn.appendChild(linkIc);
+    linkBtn.onclick = async e => {
+      e.stopPropagation();
+      try {
+        const origin = await resolveLanOrigin();
+        await navigator.clipboard.writeText(`${origin}/file/${f.id}`);
+        copiedFlash(d, `✓ Copied LAN link for ${f.name}`);
+      } catch {
+        setStatus('Could not copy file link.', true);
+      }
+    };
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'item-del';
+    delBtn.textContent = '×';
+    delBtn.title = `Delete ${f.name}`;
+    delBtn.setAttribute('aria-label', `Delete ${f.name}`);
+    delBtn.onclick = async e => {
+      e.stopPropagation();
+      delBtn.disabled = true;
+      try {
+        await deleteFileById(f.id);
+        lastFiles = lastFiles.filter(x => x.id !== f.id);
+        renderFiles();
+        setStatus(`✓ Deleted ${f.name}`);
+      } catch {
+        delBtn.disabled = false;
+        setStatus(`Could not delete ${f.name}.`, true);
+      }
+    };
+
+    actions.append(linkBtn, delBtn);
+    d.append(badge, main, actions);
+    d.onclick = async () => {
+      try {
+        const base = await resolveServerBase();
+        await chrome.tabs.create({ url: `${base}/file/${f.id}` });
+        setStatus(`Downloading ${f.name}…`);
+      } catch {
+        setStatus('Could not open file download.', true);
+      }
+    };
+    d.tabIndex = 0;
+    d.setAttribute('role', 'button');
+    d.setAttribute('aria-label', `File ${f.name}, ${fmtPopupBytes(f.bytes)} — click to download`);
+    d.onkeydown = e => {
+      if (e.target.closest && e.target.closest('.fitem-actions')) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); d.click(); }
+    };
+    list.appendChild(d);
+  }
+}
+
+async function loadFiles() {
+  try {
+    lastFiles = await fetchFiles();
+    renderFiles();
+  } catch (e) {
+    renderReachError('ProofPipe server not reachable from Chrome.', e);
+  }
+}
+
 // ---------- tabs ----------
 let activeTab = 'caps';
+const TABS = ['caps', 'files', 'texts'];
+const tabEl = t => $(t === 'caps' ? '#tab-caps' : (t === 'files' ? '#tab-files' : '#tab-texts'));
 function showTab(tab) {
-  activeTab = tab;
-  const isCaps = tab === 'caps';
-  $('#tab-caps').classList.toggle('active', isCaps);
-  $('#tab-texts').classList.toggle('active', !isCaps);
-  $('#list').setAttribute('aria-labelledby', isCaps ? 'tab-caps' : 'tab-texts');
-  // keep aria-selected in lockstep with the visual .active class — assistive
-  // tech reads the attribute, not the class
-  $('#tab-caps').setAttribute('aria-selected', String(isCaps));
-  $('#tab-texts').setAttribute('aria-selected', String(!isCaps));
-  paintTabFocus(); // roving tabindex follows the selection
+  activeTab = TABS.includes(tab) ? tab : 'caps';
+  for (const t of TABS) {
+    const el = tabEl(t);
+    if (!el) continue;
+    const on = t === activeTab;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', String(on));
+  }
+  $('#list').setAttribute('aria-labelledby', `tab-${activeTab}`);
+  paintTabFocus();
   $('#list').innerHTML = '<div class="empty">Loading…</div>';
-  // return the promise so the sync button can await the refresh
-  return tab === 'caps' ? loadList() : loadTexts();
+  if (activeTab === 'caps') return loadList();
+  if (activeTab === 'files') return loadFiles();
+  return loadTexts();
 }
-const TABS = ['caps', 'texts'];
-const tabEl = t => $(t === 'caps' ? '#tab-caps' : '#tab-texts');
-// ARIA tabs: ONE tab in the tab order (roving tabindex) and arrows move the
-// selection. Both tabs used to be plain buttons, so Tab/Shift+Tab was the only
-// way across — it skipped past the pattern and left the inactive panel's control
-// in the tab order.
 function paintTabFocus() {
-  for (const t of TABS) tabEl(t).tabIndex = t === activeTab ? 0 : -1;
+  for (const t of TABS) {
+    const el = tabEl(t);
+    if (el) el.tabIndex = t === activeTab ? 0 : -1;
+  }
 }
 function selectTab(t, { focus = false } = {}) {
   showTab(t).catch(() => {});
-  if (focus) tabEl(t).focus(); // automatic activation: focus follows selection
+  if (focus) tabEl(t)?.focus();
 }
 for (const t of TABS) {
-  tabEl(t).addEventListener('keydown', e => {
+  tabEl(t)?.addEventListener('keydown', e => {
     const dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1
       : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
     if (!dir) {
@@ -585,6 +770,7 @@ for (const t of TABS) {
   });
 }
 $('#tab-caps').onclick = () => showTab('caps');
+$('#tab-files').onclick = () => showTab('files');
 $('#tab-texts').onclick = () => showTab('texts');
 
 $('#sync').onclick = async () => {
@@ -604,6 +790,7 @@ if (searchInput) {
     filterQuery = searchInput.value.trim().toLowerCase();
     searchClear?.classList.toggle('hidden', !searchInput.value);
     if (activeTab === 'caps') renderCaps();
+    else if (activeTab === 'files') renderFiles();
     else renderTexts();
   };
   searchInput.addEventListener('input', applyFilter);
@@ -742,11 +929,79 @@ async function uploadCaptureDataUrl(dataUrl) {
   throw new Error('upload failed');
 }
 
+async function uploadFileFast(file, onProgress) {
+  const base = await resolveServerBase();
+  const CHUNK_THRESHOLD = 16 * 1024 * 1024;
+  if (file.size <= CHUNK_THRESHOLD) {
+    const r = await fetch(`${base}/api/files/raw`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name || 'file'),
+        'X-File-Mime': file.type || 'application/octet-stream',
+        'X-File-Dir': 'pc',
+      },
+      body: file,
+    });
+    if (!r.ok) {
+      const err = new Error(`Upload failed (${r.status})`);
+      err.status = r.status;
+      throw err;
+    }
+    if (onProgress) onProgress(100);
+    return await r.json();
+  }
+  const initRes = await fetch(`${base}/api/files/chunked/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: file.name || 'file',
+      size: file.size,
+      mime: file.type || 'application/octet-stream',
+      dir: 'pc',
+    }),
+  });
+  if (!initRes.ok) {
+    const err = new Error(`Init failed (${initRes.status})`);
+    err.status = initRes.status;
+    throw err;
+  }
+  const { id, chunkSize, totalChunks } = await initRes.json();
+  let completed = 0;
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < totalChunks) {
+      const idx = nextIdx++;
+      const start = idx * chunkSize;
+      const slice = file.slice(start, Math.min(file.size, start + chunkSize));
+      const put = await fetch(`${base}/api/files/chunked/${encodeURIComponent(id)}/${idx}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: slice,
+      });
+      if (!put.ok) throw new Error(`Chunk ${idx} failed (${put.status})`);
+      completed++;
+      if (onProgress) onProgress(Math.round((completed / totalChunks) * 100));
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, totalChunks) }, worker));
+    const fin = await fetch(`${base}/api/files/chunked/${encodeURIComponent(id)}/complete`, { method: 'POST' });
+    if (!fin.ok) throw new Error(`Finalize failed (${fin.status})`);
+    return await fin.json();
+  } catch (e) {
+    fetch(`${base}/api/files/chunked/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    throw e;
+  }
+}
+
 function wireQuickSend() {
   const input = $('#quick-text');
   const sendBtn = $('#quick-send-btn');
   const linkBtn = $('#send-tab-link');
   const shotBtn = $('#send-tab-shot');
+  const fileBtn = $('#send-file-btn');
+  const fileInput = $('#quick-file-input');
   if (!input || !sendBtn || !linkBtn || !shotBtn) return;
 
   const autoResize = () => {
@@ -825,12 +1080,38 @@ function wireQuickSend() {
       shotBtn.disabled = false;
     }
   };
+
+  if (fileBtn && fileInput) {
+    fileBtn.onclick = () => fileInput.click();
+    fileInput.onchange = async e => {
+      const files = [...(e.target.files || [])].filter(f => f && f.size > 0);
+      e.target.value = '';
+      if (!files.length) return;
+      fileBtn.disabled = true;
+      let sent = 0;
+      try {
+        for (const f of files) {
+          setStatus(`Sending ${f.name}…`);
+          await uploadFileFast(f, pct => {
+            setStatus(`Sending ${f.name} (${pct}%)…`);
+          });
+          sent++;
+        }
+        setStatus(`✓ Sent ${sent} file${sent === 1 ? '' : 's'} to phone`);
+        if (activeTab === 'files') await loadFiles();
+      } catch (err) {
+        setStatus(err && err.status === 413 ? 'File exceeds server size cap.' : 'File upload failed — check ProofPipe server.', true);
+      } finally {
+        fileBtn.disabled = false;
+      }
+    };
+  }
 }
 wireQuickSend();
 
 function initPopupLiquidEffects() {
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  const RIPPLE_SEL = '.qbtn, .tab, .item, .titem, #open-workbench, #sync, #quick-send-btn, .unhide, .recovery-btn';
+  const RIPPLE_SEL = '.qbtn, .tab, .item, .titem, .fitem, #open-workbench, #sync, #quick-send-btn, .unhide, .recovery-btn';
   document.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const host = e.target?.closest?.(RIPPLE_SEL);
@@ -865,19 +1146,19 @@ function initPopupLiquidEffects() {
   const panelStates = new Map();
   let panelRectsDirty = true;
   const syncPanelsList = () => {
-    const els = document.querySelectorAll('.qsend, .tabs, .ext-advanced, .item, .titem');
+    const els = document.querySelectorAll('.qsend, .tabs, .ext-advanced, .item, .titem, .fitem');
     const keep = new Set(els);
     for (const el of panelStates.keys()) {
       if (!keep.has(el)) panelStates.delete(el);
     }
     for (const el of els) {
       if (!panelStates.has(el)) {
-        const isRow = el.classList.contains('item') || el.classList.contains('titem');
+        const isRow = el.classList.contains('item') || el.classList.contains('titem') || el.classList.contains('fitem');
         panelStates.set(el, {
           el, rect: null,
-          maxTilt: isRow ? 2.4 : 2.1,
-          maxSkew: isRow ? 0.55 : 0.48,
-          maxShift: isRow ? 2.2 : 2.6,
+          maxTilt: isRow ? 1.6 : 1.4,
+          maxSkew: isRow ? 0.36 : 0.32,
+          maxShift: isRow ? 1.45 : 1.7,
           rx: 0, ry: 0, skx: 0, sky: 0, tx: 0, ty: 0, s: 1, glow: 0, press: 0, dirtyWrite: false,
         });
       }
@@ -916,21 +1197,21 @@ function initPopupLiquidEffects() {
       const dEx = Math.max(0, Math.abs(cx - px) - r.width * 0.5);
       const dEy = Math.max(0, Math.abs(cy - py) - r.height * 0.5);
       const dE2 = dEx * dEx + dEy * dEy;
-      const prox = str > 0.01 ? Math.exp(-dE2 / (48 * 48)) * str : 0;
+      const prox = str > 0.01 ? Math.exp(-dE2 / (44 * 44)) * str : 0;
       const nx = prox > 0.005 ? clampW((cx - px) / (r.width * 0.5 + 20), -1.15, 1.15) : 0;
       const ny = prox > 0.005 ? clampW((cy - py) / (r.height * 0.5 + 20), -1.15, 1.15) : 0;
 
       const tRx = -ny * p.maxTilt * prox, tRy = nx * p.maxTilt * prox;
       const tSkx = nx * ny * p.maxSkew * prox, tSky = -nx * ny * p.maxSkew * 0.65 * prox;
       const tTx = nx * p.maxShift * prox, tTy = ny * p.maxShift * prox;
-      const tS = 1 + 0.0045 * prox - p.press * 0.01;
-      const tGlow = dE2 === 0 ? prox : prox * 0.65;
+      const tS = 1 + 0.003 * prox - p.press * 0.008;
+      const tGlow = (dE2 === 0 ? prox : prox * 0.58) * 0.72;
 
-      p.rx += (tRx - p.rx) * 0.46; p.ry += (tRy - p.ry) * 0.46;
-      p.skx += (tSkx - p.skx) * 0.46; p.sky += (tSky - p.sky) * 0.46;
-      p.tx += (tTx - p.tx) * 0.46; p.ty += (tTy - p.ty) * 0.46;
-      p.s += (tS - p.s) * 0.5; p.glow += (tGlow - p.glow) * 0.44;
-      p.press *= 0.72; if (p.press < 0.004) p.press = 0;
+      p.rx += (tRx - p.rx) * 0.62; p.ry += (tRy - p.ry) * 0.62;
+      p.skx += (tSkx - p.skx) * 0.62; p.sky += (tSky - p.sky) * 0.62;
+      p.tx += (tTx - p.tx) * 0.62; p.ty += (tTy - p.ty) * 0.62;
+      p.s += (tS - p.s) * 0.64; p.glow += (tGlow - p.glow) * 0.58;
+      p.press *= 0.64; if (p.press < 0.004) p.press = 0;
 
       const settled = Math.abs(p.rx - tRx) < 0.02 && Math.abs(p.ry - tRy) < 0.02 &&
         Math.abs(p.tx - tTx) < 0.03 && Math.abs(p.ty - tTy) < 0.03 &&
@@ -970,13 +1251,13 @@ function initPopupLiquidEffects() {
   const drawFrame = now => {
     ctx.clearRect(0, 0, w, h);
     for (let i = ripples.length - 1; i >= 0; i--) {
-      if (now - ripples[i].t0 > 460) ripples.splice(i, 1);
+      if (now - ripples[i].t0 > 290) ripples.splice(i, 1);
     }
     if (str > 0.01) {
-      const rx = 92;
+      const rx = 82;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
-      g.addColorStop(0, `rgba(100, 210, 255, ${(0.14 * str).toFixed(4)})`);
-      g.addColorStop(0.55, `rgba(10, 132, 255, ${(0.055 * str).toFixed(4)})`);
+      g.addColorStop(0, `rgba(100, 210, 255, ${(0.05 * str).toFixed(4)})`);
+      g.addColorStop(0.55, `rgba(10, 132, 255, ${(0.02 * str).toFixed(4)})`);
       g.addColorStop(1, 'rgba(10, 132, 255, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(Math.max(0, cx - rx), Math.max(0, cy - rx), rx * 2, rx * 2);
@@ -984,10 +1265,10 @@ function initPopupLiquidEffects() {
     const STEP = 28;
     const cols = Math.ceil(w / STEP) + 2;
     const rows = Math.ceil(h / STEP) + 2;
-    const r2 = 74 * 74;
+    const r2 = 66 * 66;
     const activeRipples = ripples.map(rp => {
-      const age = (now - rp.t0) / 460;
-      return { x: rp.x, y: rp.y, radius: age * 135, decay: (1 - age) * (1 - age) };
+      const age = (now - rp.t0) / 290;
+      return { x: rp.x, y: rp.y, radius: age * 125, decay: (1 - age) * (1 - age) };
     });
     const pts = new Array(rows * cols);
     for (let r = 0; r < rows; r++) {
@@ -999,25 +1280,25 @@ function initPopupLiquidEffects() {
           const dx = gx - cx, dy = gy - cy, d2 = dx * dx + dy * dy;
           if (d2 < r2 && d2 > 0.01) {
             const dist = Math.sqrt(d2);
-            const f = Math.exp(-d2 / (38 * 38));
-            const p = 15 * str * f * (1 - Math.exp(-dist / 12));
+            const f = Math.exp(-d2 / (34 * 34));
+            const p = 7 * str * f * (1 - Math.exp(-dist / 12));
             ox += (dx / dist) * p; oy += (dy / dist) * p; glow = f * str;
           }
         }
         for (let i = 0; i < activeRipples.length; i++) {
           const rp = activeRipples[i], dx = gx - rp.x, dy = gy - rp.y, dist = Math.hypot(dx, dy);
           const band = dist - rp.radius;
-          if (Math.abs(band) < 36 && dist > 1) {
-            const wv = Math.cos((band / 36) * Math.PI * 0.5);
-            const amp = 10 * rp.decay * wv * Math.sin(band * 0.16);
-            ox += (dx / dist) * amp; oy += (dy / dist) * amp; glow = Math.max(glow, rp.decay * wv * 0.8);
+          if (Math.abs(band) < 32 && dist > 1) {
+            const wv = Math.cos((band / 32) * Math.PI * 0.5);
+            const amp = 5 * rp.decay * wv * Math.sin(band * 0.16);
+            ox += (dx / dist) * amp; oy += (dy / dist) * amp; glow = Math.max(glow, rp.decay * wv * 0.65);
           }
         }
         pts[r * cols + c] = [gx + ox, gy + oy, glow];
       }
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(130, 195, 255, 0.05)';
+    ctx.strokeStyle = 'rgba(130, 195, 255, 0.032)';
     ctx.beginPath();
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -1037,7 +1318,7 @@ function initPopupLiquidEffects() {
         const p0 = pts[r * cols + c], pR = pts[r * cols + c + 1], pD = pts[(r + 1) * cols + c];
         const gm = Math.max(p0[2], pR[2], pD[2]);
         if (gm < 0.04) continue;
-        ctx.strokeStyle = `rgba(130, 224, 255, ${(gm * 0.34).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(130, 224, 255, ${(gm * 0.14).toFixed(3)})`;
         ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(pR[0], pR[1]);
         ctx.moveTo(p0[0], p0[1]); ctx.lineTo(pD[0], pD[1]); ctx.stroke();
       }
@@ -1047,7 +1328,7 @@ function initPopupLiquidEffects() {
   const tick = now => {
     raf = 0;
     const dx = tx - cx, dy = ty - cy, ds = tStr - str;
-    cx += dx * 0.54; cy += dy * 0.54; str += ds * 0.4;
+    cx += dx * 0.78; cy += dy * 0.78; str += ds * 0.6;
     if (dirtySurf && activeSurf) {
       dirtySurf = false;
       let r = surfaceRects.get(activeSurf);
@@ -1101,7 +1382,7 @@ function initPopupLiquidEffects() {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     ripples.push({ x: e.clientX, y: e.clientY, t0: performance.now() });
     if (ripples.length > 4) ripples.shift();
-    const hitPanel = e.target?.closest?.('.qsend, .tabs, .ext-advanced, .item, .titem');
+    const hitPanel = e.target?.closest?.('.qsend, .tabs, .ext-advanced, .item, .titem, .fitem');
     const st = hitPanel && panelStates.get(hitPanel);
     if (st) st.press = 1;
     schedule();

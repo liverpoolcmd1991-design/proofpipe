@@ -10,7 +10,7 @@ export function registerText(app, { stmts, notify, csrfSafe }) {
     const kind = isMediaLink ? 'media' : 'text';
     const info = stmts.insertText.run(body, source, kind);
     if (kind === 'media') stmts.trimMediaTexts.run();
-    stmts.trimTexts.run();
+    else stmts.trimTexts.run();
     notify('text');
     return { id: info.lastInsertRowid, ok: true };
   });

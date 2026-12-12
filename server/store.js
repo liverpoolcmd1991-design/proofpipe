@@ -371,11 +371,11 @@ export function createStore(ctx) {
     const inflight = thumbJobs.get(base);
     if (inflight) return inflight;
     const job = (async () => {
+      const tmp = path.join(CAPTURES, `t-tmp-${base}`);
+      const dest = path.join(CAPTURES, `t-${base}`);
       try {
         const thumb = await makeThumb(path.join(CAPTURES, base));
         // write via tmp+rename so a reader never sees a half-written thumb
-        const tmp = path.join(CAPTURES, `t-tmp-${base}`);
-        const dest = path.join(CAPTURES, `t-${base}`);
         await fsp.writeFile(tmp, thumb);
         await fsp.rename(tmp, dest);
         // only count it if the row is still there and did not already have bytes
@@ -391,6 +391,7 @@ export function createStore(ctx) {
         }
         return thumb;
       } catch (e) {
+        fsp.rm(tmp, { force: true }).catch(() => {});
         console.error('thumbFor:', base, e?.message || e);
         return null;
       } finally {
@@ -451,30 +452,30 @@ export function createStore(ctx) {
     const tmpThumb = path.join(CAPTURES, `t-tmp-t-${newFile}`);
     const newThumb = path.join(CAPTURES, `t-${newFile}`);
 
-    beginFileRead(oldPath);
     try {
-      // Auto-orient EXIF in a single streaming libvips pass when supported so
-      // upright pixels rotate cleanly without an intermediate re-encoded buffer.
-      let pipe = sharp(oldPath, { limitInputPixels: MAX_PIXELS, animated: fmt === 'gif' });
-      if (meta.orientation && meta.orientation !== 1) {
-        if (typeof pipe.autoOrient === 'function') {
-          pipe = pipe.autoOrient();
-        } else {
-          const buf = await sharp(oldPath, { limitInputPixels: MAX_PIXELS, animated: fmt === 'gif' }).rotate().toBuffer();
-          pipe = sharp(buf, { limitInputPixels: MAX_PIXELS });
+      beginFileRead(oldPath);
+      try {
+        // Auto-orient EXIF in a single streaming libvips pass when supported so
+        // upright pixels rotate cleanly without an intermediate re-encoded buffer.
+        let pipe = sharp(oldPath, { limitInputPixels: MAX_PIXELS, animated: fmt === 'gif' });
+        if (meta.orientation && meta.orientation !== 1) {
+          if (typeof pipe.autoOrient === 'function') {
+            pipe = pipe.autoOrient();
+          } else {
+            const buf = await sharp(oldPath, { limitInputPixels: MAX_PIXELS, animated: fmt === 'gif' }).rotate().toBuffer();
+            pipe = sharp(buf, { limitInputPixels: MAX_PIXELS });
+          }
         }
+        pipe = pipe.rotate(normDeg);
+        if (outExt === '.png') await pipe.png({ compressionLevel: 6 }).toFile(tmpNew);
+        else if (outExt === '.webp') await pipe.webp({ quality: 92 }).toFile(tmpNew);
+        else if (outExt === '.avif') await pipe.avif({ quality: 75 }).toFile(tmpNew);
+        else if (outExt === '.gif') await pipe.gif().toFile(tmpNew);
+        else await pipe.jpeg({ quality: 94 }).toFile(tmpNew);
+      } finally {
+        endFileRead(oldPath);
       }
-      pipe = pipe.rotate(normDeg);
-      if (outExt === '.png') await pipe.png({ compressionLevel: 6 }).toFile(tmpNew);
-      else if (outExt === '.webp') await pipe.webp({ quality: 92 }).toFile(tmpNew);
-      else if (outExt === '.avif') await pipe.avif({ quality: 75 }).toFile(tmpNew);
-      else if (outExt === '.gif') await pipe.gif().toFile(tmpNew);
-      else await pipe.jpeg({ quality: 94 }).toFile(tmpNew);
-    } finally {
-      endFileRead(oldPath);
-    }
 
-    try {
       await fsp.rename(tmpNew, newPath);
       const origStat = await fsp.stat(newPath);
       const thumbBuf = await makeThumb(newPath);
@@ -484,9 +485,11 @@ export function createStore(ctx) {
 
       let textChanged = 0;
       let oldBytes = row.bytes || 0;
+      let conflict = false;
       const updated = db.transaction(() => {
         const cur = stmts.getCapture.get(id);
         if (!cur) return null;
+        if (cur.file !== oldFile) { conflict = true; return null; }
         oldBytes = cur.bytes || 0;
         stmts.updateCaptureFileAndBytes.run(newFile, newBytes, id);
         textChanged = stmts.updateTextBodyByMedia.run(`/media/${oldFile}`, `/media/${newFile}`, `/media/${oldFile}`).changes;
@@ -494,14 +497,13 @@ export function createStore(ctx) {
       })();
 
       if (!updated) {
-        await fsp.rm(newPath, { force: true }).catch(() => {});
-        await fsp.rm(newThumb, { force: true }).catch(() => {});
-        const err = new Error('capture not found');
-        err.status = 404;
+        const err = new Error(conflict ? 'capture modified concurrently' : 'capture not found');
+        err.status = conflict ? 409 : 404;
         throw err;
       }
 
-      bytes.add(newBytes - oldBytes);
+      if (newBytes > oldBytes) bytes.add(newBytes - oldBytes);
+      else if (oldBytes > newBytes) bytes.sub(oldBytes - newBytes);
       capturesRev++;
 
       await awaitFileIdle(oldPath);

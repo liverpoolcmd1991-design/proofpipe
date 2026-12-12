@@ -18,7 +18,14 @@ let captureSort = 'new';
 let captureOriginFilter = 'all';
 let compactGrid = false;
 let capturesLoaded = false;
+let hasMoreCaptures = false;
 let filesLoaded = false;
+let hasMoreFiles = false;
+let fileSearchQuery = '';
+let fileDirFilter = 'all';
+let fileSort = 'new';
+let serverMaxFileBytes = 1024 * 1024 * 1024;
+let resolvedLanOrigin = location.origin;
 let lightboxIdx = -1;
 let lbZoomMode = 'fit';
 let lbScale = 1;
@@ -36,6 +43,8 @@ let releaseSearchQuery = '';
 let resolvedPhoneUrl = `${location.origin}/phone`;
 
 const fmtBytes = PPShared.fmtBytes;
+const fmtSpeed = PPShared.fmtSpeed;
+const fmtEta = PPShared.fmtEta;
 const fmtTime = iso => PPShared.fmtClock(iso) || (iso || '');
 
 function inferNotifTone(msg = '') {
@@ -297,11 +306,120 @@ function startPcUndo({ msg, perform, restore }) {
   pcUndoState = { timer, perform, restore };
 }
 
-// ---------- Live PC Upload Progress Pill ----------
+// ---------- Live PC Upload Progress Pill + Active File Transfer Queue ----------
 let pcTransferTotal = 0;
 let pcTransferDone = 0;
+let pcFileTransferSeq = 0;
+const activeFileTransfers = new Map(); // id -> { id, file, name, total, loaded, pct, speedBps, etaSec, status, error, abortCtrl, resumeState }
+
+function syncAggregateTransferPill() {
+  const pill = $('#pc-transfer-pill');
+  const text = $('#pc-transfer-text');
+  if (!pill || !text) return;
+
+  const running = [...activeFileTransfers.values()].filter(t => t.status === 'uploading' || t.status === 'finalizing');
+  if (running.length) {
+    let totalBytes = 0;
+    let loadedBytes = 0;
+    let speedSum = 0;
+    for (const t of running) {
+      totalBytes += Math.max(1, t.total);
+      loadedBytes += Math.min(t.total, t.loaded);
+      speedSum += t.speedBps || 0;
+    }
+    const pct = Math.min(100, Math.round((loadedBytes / Math.max(1, totalBytes)) * 100));
+    const speedLabel = speedSum > 0 ? ` · ${fmtSpeed(speedSum)}` : '';
+    const title = running.length === 1 ? running[0].name : `${running.length} files`;
+    text.textContent = `${pct}% · ${title}${speedLabel}`;
+    pill.classList.remove('hidden');
+    pill.style.setProperty('--pc-xfer-scale', Math.max(0.08, Math.min(1, loadedBytes / Math.max(1, totalBytes))).toFixed(3));
+    return;
+  }
+
+  if (!pcTransferTotal) {
+    pill.classList.add('hidden');
+    pill.style.setProperty('--pc-xfer-scale', '0');
+  }
+}
+
+function renderActiveFileTransfers() {
+  const box = $('#file-transfers-active');
+  if (!box) return;
+  const items = [...activeFileTransfers.values()];
+  box.classList.toggle('hidden', items.length === 0);
+  box.replaceChildren();
+  for (const t of items) {
+    const row = document.createElement('div');
+    row.className = `xfer-row${t.status === 'failed' ? ' is-failed' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'xfer-head';
+
+    const name = document.createElement('span');
+    name.className = 'xfer-name';
+    name.textContent = t.name;
+
+    const meta = document.createElement('span');
+    meta.className = 'xfer-meta mono';
+    if (t.status === 'failed') {
+      meta.textContent = t.error || 'Transfer paused';
+    } else if (t.status === 'finalizing') {
+      meta.textContent = `Finalizing · ${fmtBytes(t.total)}`;
+    } else {
+      const parts = [`${fmtBytes(t.loaded)} / ${fmtBytes(t.total)}`, `${t.pct}%`];
+      if (t.speedBps > 0) parts.push(fmtSpeed(t.speedBps));
+      if (t.etaSec > 0) parts.push(fmtEta(t.etaSec));
+      meta.textContent = parts.join(' · ');
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'xfer-actions';
+    if (t.status === 'failed') {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'toolbtn xfer-btn';
+      retry.textContent = t.resumeState ? 'Resume' : 'Retry';
+      retry.onclick = () => runPcFileTransfer(t);
+      actions.appendChild(retry);
+    }
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'toolbtn icon-btn xfer-btn';
+    cancel.title = t.status === 'failed' ? 'Dismiss' : 'Cancel transfer';
+    cancel.setAttribute('aria-label', t.status === 'failed' ? `Dismiss ${t.name}` : `Cancel ${t.name}`);
+    cancel.innerHTML = '<i class="ic ic-x"></i>';
+    cancel.onclick = () => {
+      if (t.abortCtrl) {
+        try { t.abortCtrl.abort(); } catch {}
+      }
+      if (t.resumeState?.uploadId) {
+        fetch(`/api/files/chunked/${t.resumeState.uploadId}`, { method: 'DELETE' }).catch(() => {});
+      }
+      activeFileTransfers.delete(t.id);
+      renderActiveFileTransfers();
+      syncAggregateTransferPill();
+    };
+    actions.appendChild(cancel);
+
+    head.append(name, meta, actions);
+
+    const track = document.createElement('div');
+    track.className = 'xfer-track';
+    const fill = document.createElement('div');
+    fill.className = 'xfer-fill';
+    fill.style.width = `${Math.max(2, Math.min(100, t.pct || 0))}%`;
+    track.appendChild(fill);
+
+    row.append(head, track);
+    box.appendChild(row);
+  }
+}
 
 function updatePcTransferUI(name, pct) {
+  if (activeFileTransfers.size > 0) {
+    syncAggregateTransferPill();
+    return;
+  }
   const pill = $('#pc-transfer-pill');
   const fill = $('#pc-transfer-fill');
   const text = $('#pc-transfer-text');
@@ -320,11 +438,7 @@ function endPcTransferItem() {
   if (pcTransferDone >= pcTransferTotal) {
     pcTransferTotal = 0;
     pcTransferDone = 0;
-    const pill = $('#pc-transfer-pill');
-    if (pill) {
-      pill.classList.add('hidden');
-      pill.style.setProperty('--pc-xfer-scale', '0');
-    }
+    syncAggregateTransferPill();
   }
 }
 
@@ -548,6 +662,7 @@ async function sendCaptureToPhone(file) {
       body: JSON.stringify({ body: url, source: 'pc', kind: 'media' }),
     });
     if (r.ok) showToast('Pinned capture to phone inbox');
+    else showToast('Failed to send capture to phone');
   } catch {
     showToast('Failed to send capture to phone');
   }
@@ -733,7 +848,10 @@ function buildCaptureTile(cap) {
   img.decoding = 'async';
   img.src = `/media/t-${encodeURIComponent(cap.file)}`;
   img.alt = `Capture #${cap.id}`;
-  img.onerror = () => { img.src = `/media/${encodeURIComponent(entry.cap.file)}`; };
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = `/media/${encodeURIComponent(entry.cap.file)}`;
+  };
 
   const badge = document.createElement('span');
   const isPc = cap.origin === 'pc';
@@ -872,7 +990,7 @@ function renderCaptures() {
     return;
   }
   empty?.classList.add('hidden');
-  moreWrap?.classList.toggle('hidden', captures.length < 100);
+  moreWrap?.classList.toggle('hidden', !hasMoreCaptures);
 
   const visibleIds = new Set(list.map(c => c.id));
   for (const [id, entry] of captureTileById) {
@@ -1099,12 +1217,33 @@ function deleteCapture(id) {
   });
 }
 
+function filteredSortedFiles() {
+  const q = fileSearchQuery.trim().toLowerCase();
+  const arr = files.filter(f => {
+    if (fileDirFilter === 'phone' && f.dir !== 'phone') return false;
+    if (fileDirFilter === 'pc' && f.dir === 'phone') return false;
+    if (q && !String(f.name || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (fileSort === 'size') arr.sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || b.id - a.id);
+  else if (fileSort === 'name') arr.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  else arr.sort((a, b) => b.id - a.id);
+  return arr;
+}
+
 function syncFileSelectionUI() {
   const delSelBtn = $('#files-delete-selected');
   const selCountEl = $('#files-sel-count');
+  const selAllBtn = $('#files-select-all');
+  const visible = filteredSortedFiles();
   if (delSelBtn && selCountEl) {
     selCountEl.textContent = String(selectedFiles.size);
     delSelBtn.classList.toggle('hidden', selectedFiles.size === 0);
+  }
+  if (selAllBtn) {
+    selAllBtn.classList.toggle('hidden', visible.length === 0);
+    const allSel = visible.length > 0 && visible.every(f => selectedFiles.has(f.id));
+    selAllBtn.textContent = allSel ? 'Select None' : 'Select All';
   }
 }
 
@@ -1128,18 +1267,47 @@ function buildFileRow(f) {
     syncFileSelectionUI();
   };
 
+  const cat = PPShared.fileCategory(f.name, f.mime);
+  const typeBadge = document.createElement('span');
+  typeBadge.className = `file-type-badge kind-${cat.kind}`;
+  typeBadge.textContent = cat.badge;
+
+  const info = document.createElement('div');
+  info.className = 'file-info';
+
   const name = document.createElement('span');
   name.className = 'file-name';
   name.textContent = f.name;
+  name.title = f.name;
 
   const sub = document.createElement('span');
   sub.className = 'file-sub';
   sub.textContent = `${f.dir === 'phone' ? 'Phone → PC' : 'PC → Phone'} · ${fmtBytes(f.bytes || 0)} · ${fmtTime(f.created_at)}`;
 
-  left.append(chk, name, sub);
+  info.append(name, sub);
+  left.append(chk, typeBadge, info);
 
   const actions = document.createElement('div');
   actions.className = 'file-row-actions';
+
+  if (cat.inline) {
+    const open = document.createElement('a');
+    open.className = 'toolbtn';
+    open.href = `/file/${f.id}`;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.title = 'Open preview in new tab';
+    open.textContent = 'Open ↗';
+    actions.appendChild(open);
+  }
+
+  const copyLink = document.createElement('button');
+  copyLink.type = 'button';
+  copyLink.className = 'toolbtn icon-btn';
+  copyLink.title = 'Copy LAN download link';
+  copyLink.setAttribute('aria-label', `Copy link for ${f.name}`);
+  copyLink.innerHTML = '<i class="ic ic-copy"></i>';
+  copyLink.onclick = () => copyText(`${resolvedLanOrigin}/file/${f.id}`, copyLink);
 
   const dl = document.createElement('a');
   dl.className = 'toolbtn';
@@ -1181,7 +1349,7 @@ function buildFileRow(f) {
     });
   };
 
-  actions.append(dl, del);
+  actions.append(copyLink, dl, del);
   row.append(left, actions);
   return { row, chk };
 }
@@ -1191,19 +1359,24 @@ function renderFiles() {
   const emptyEl = $('#files-empty');
   const countEl = $('#files-count');
   const clearBtn = $('#clear-files');
+  const moreWrap = $('#files-more-wrap');
+  const toolbar = $('#files-toolbar');
   if (!listEl) return;
 
-  if (countEl) countEl.textContent = String(files.length);
-  if (clearBtn) clearBtn.classList.toggle('hidden', files.length === 0);
   for (const id of [...selectedFiles]) {
     if (!files.some(f => f.id === id)) selectedFiles.delete(id);
   }
+  const visible = filteredSortedFiles();
+  if (countEl) countEl.textContent = String(visible.length);
+  if (clearBtn) clearBtn.classList.toggle('hidden', files.length === 0);
+  if (toolbar) toolbar.classList.toggle('hidden', files.length === 0 && !fileSearchQuery && fileDirFilter === 'all');
   syncFileSelectionUI();
 
   if (!filesLoaded) {
     fileRowById.clear();
     listEl.replaceChildren();
     emptyEl?.classList.add('hidden');
+    moreWrap?.classList.add('hidden');
     for (let i = 0; i < 3; i++) {
       const sk = document.createElement('div');
       sk.className = 'file-skel';
@@ -1215,17 +1388,25 @@ function renderFiles() {
   for (const child of [...listEl.children]) {
     if (child.classList.contains('file-skel')) child.remove();
   }
-  if (!files.length) {
+  if (!visible.length) {
     for (const [id, entry] of fileRowById) {
       entry.row.remove();
       fileRowById.delete(id);
     }
-    emptyEl?.classList.remove('hidden');
+    if (emptyEl) {
+      emptyEl.classList.remove('hidden');
+      const titleEl = emptyEl.querySelector('.empty-title');
+      if (titleEl) {
+        titleEl.textContent = files.length ? 'No Matching Files' : 'No Shared Files';
+      }
+    }
+    moreWrap?.classList.toggle('hidden', !hasMoreFiles);
     return;
   }
   emptyEl?.classList.add('hidden');
+  moreWrap?.classList.toggle('hidden', !hasMoreFiles);
 
-  const visibleIds = new Set(files.map(f => f.id));
+  const visibleIds = new Set(visible.map(f => f.id));
   for (const [id, entry] of fileRowById) {
     if (!visibleIds.has(id)) {
       entry.row.remove();
@@ -1234,7 +1415,7 @@ function renderFiles() {
   }
 
   let prev = null;
-  for (const f of files) {
+  for (const f of visible) {
     let entry = fileRowById.get(f.id);
     if (!entry) {
       entry = buildFileRow(f);
@@ -1426,6 +1607,7 @@ async function loadCaptures() {
       return false;
     }
     captures = await r.json();
+    hasMoreCaptures = captures.length >= 100;
     capturesLoaded = true;
     renderCaptures();
     return true;
@@ -1444,13 +1626,12 @@ async function loadOlderCaptures() {
     const r = await fetch(`/api/captures?limit=100&before=${oldestId}`);
     if (!r.ok) return;
     const older = await r.json();
+    hasMoreCaptures = older.length >= 100;
     if (older.length) {
       const seen = new Set(captures.map(c => c.id));
       for (const c of older) if (!seen.has(c.id)) captures.push(c);
-      renderCaptures();
-    } else {
-      $('#captures-more-wrap')?.classList.add('hidden');
     }
+    renderCaptures();
   } catch {}
 }
 
@@ -1463,6 +1644,7 @@ async function loadFiles() {
       return false;
     }
     files = await r.json();
+    hasMoreFiles = files.length >= 100;
     filesLoaded = true;
     renderFiles();
     return true;
@@ -1471,6 +1653,22 @@ async function loadFiles() {
     renderFiles();
     return false;
   }
+}
+
+async function loadOlderFiles() {
+  if (!files.length) return;
+  const oldestId = Math.min(...files.map(f => f.id));
+  try {
+    const r = await fetch(`/api/files?limit=100&before=${oldestId}`);
+    if (!r.ok) return;
+    const older = await r.json();
+    hasMoreFiles = older.length >= 100;
+    if (older.length) {
+      const seen = new Set(files.map(f => f.id));
+      for (const f of older) if (!seen.has(f.id)) files.push(f);
+    }
+    renderFiles();
+  } catch {}
 }
 
 async function loadTexts() {
@@ -1537,6 +1735,17 @@ async function loadStats() {
     if (meter) meter.setAttribute('aria-valuenow', String(pct));
     if (fill) fill.style.width = `${pct}%`;
     if (capText) capText.textContent = `${fmtBytes(used)} of ${fmtBytes(cap)} (${pct}%)`;
+
+    const filesUsed = s.files?.bytes || 0;
+    const filesCap = s.files?.cap || (2000 * 1024 * 1024);
+    if (s.files?.maxFileBytes > 0) serverMaxFileBytes = s.files.maxFileBytes;
+    const filesPct = Math.min(100, Math.round((filesUsed / Math.max(1, filesCap)) * 100));
+    const filesMeter = $('#files-meter');
+    const filesFill = $('#files-meter-fill');
+    const filesCapText = $('#files-cap-text');
+    if (filesMeter) filesMeter.setAttribute('aria-valuenow', String(filesPct));
+    if (filesFill) filesFill.style.width = `${filesPct}%`;
+    if (filesCapText) filesCapText.textContent = `${fmtBytes(filesUsed)} of ${fmtBytes(filesCap)} (${filesPct}%)`;
   } catch {}
 }
 
@@ -1553,6 +1762,7 @@ async function loadLan() {
 
     const routableIps = ips.filter(ip => ip && !ip.startsWith('169.254.') && !ip.startsWith('127.'));
     const bestIp = routableIps[0] || null;
+    resolvedLanOrigin = bestIp ? `${scheme}://${bestIp}:${port}` : location.origin;
     resolvedPhoneUrl = bestIp ? `${scheme}://${bestIp}:${port}/phone` : `${location.origin}/phone`;
 
     if (emptyUrl) {
@@ -1567,6 +1777,7 @@ async function loadLan() {
 
 function applySettingsBundle(s) {
   if (!s) return;
+  if (s.maxFileBytes > 0) serverMaxFileBytes = s.maxFileBytes;
   if ($('#set-autopaste')) $('#set-autopaste').checked = !!s.autoPaste?.auto;
   if ($('#set-files-inbox')) $('#set-files-inbox').checked = !!s.filesInbox?.on;
   if ($('#set-quality-on')) $('#set-quality-on').checked = !!s.quality?.on;
@@ -1579,11 +1790,18 @@ function applySettingsBundle(s) {
   if ($('#set-storage-cap') && s.storageCap?.capMb != null) {
     $('#set-storage-cap').value = String(s.storageCap.capMb);
   }
+  if ($('#set-files-cap') && s.filesCap?.capMb != null) {
+    $('#set-files-cap').value = String(s.filesCap.capMb);
+  }
   if ($('#set-retention') && s.retention?.days != null) {
     $('#set-retention').value = String(s.retention.days);
   }
   if ($('#set-media-dir') && s.mediaDir?.path) {
     $('#set-media-dir').value = s.mediaDir.path;
+  }
+  if ($('#set-inbox-dir') && s.inboxDir) {
+    $('#set-inbox-dir').value = s.inboxDir.path || '';
+    if (s.inboxDir.def) $('#set-inbox-dir').placeholder = s.inboxDir.def;
   }
 }
 
@@ -1625,23 +1843,111 @@ async function uploadPhotoBlob(blob, filename = 'capture.png') {
   }
 }
 
-async function uploadPcFile(file) {
-  const fd = new FormData();
-  fd.append('dir', 'pc');
-  fd.append('file', file, file.name);
+async function runPcFileTransfer(entry) {
+  if (!entry || !entry.file) return false;
+  const ctrl = new AbortController();
+  entry.abortCtrl = ctrl;
+  entry.status = 'uploading';
+  entry.error = '';
+  renderActiveFileTransfers();
+  syncAggregateTransferPill();
+
   try {
-    const r = await uploadWithProgress('/api/files', fd, file.name);
+    const r = await PPShared.uploadFileSmart('', entry.file, {
+      dir: 'pc',
+      maxFileBytes: serverMaxFileBytes,
+      signal: ctrl.signal,
+      resumeState: entry.resumeState,
+      onState: st => { entry.resumeState = st; },
+      onProgress: p => {
+        entry.loaded = p.loaded;
+        entry.total = p.total;
+        entry.pct = p.pct;
+        entry.speedBps = p.speedBps;
+        entry.etaSec = p.etaSec;
+        entry.status = p.phase === 'finalizing' ? 'finalizing' : 'uploading';
+        renderActiveFileTransfers();
+        syncAggregateTransferPill();
+      },
+    });
     if (r.ok) {
-      showToast(`Sent ${file.name} to phone`);
-      await loadFiles();
-      await loadStats();
-    } else {
-      const err = await r.json().catch(() => ({}));
-      showToast(err.error || 'File transfer failed');
+      activeFileTransfers.delete(entry.id);
+      if (r.data && r.data.id != null && !files.some(f => f.id === r.data.id)) {
+        files.unshift(r.data);
+        renderFiles();
+      }
+      renderActiveFileTransfers();
+      syncAggregateTransferPill();
+      showToast(`Sent ${entry.name} to phone`);
+      scheduleStats();
+      return true;
     }
-  } catch {
-    showToast('File transfer failed');
+    entry.status = 'failed';
+    entry.abortCtrl = null;
+    entry.error = r.reason || (r.status === 413 ? 'File exceeds size limit' : `Error (${r.status || 'failed'})`);
+    renderActiveFileTransfers();
+    syncAggregateTransferPill();
+    showToast(entry.error);
+    return false;
+  } catch (e) {
+    if (e?.message === 'aborted') {
+      activeFileTransfers.delete(entry.id);
+      renderActiveFileTransfers();
+      syncAggregateTransferPill();
+      return false;
+    }
+    entry.status = 'failed';
+    entry.abortCtrl = null;
+    entry.error = e?.message === 'timeout' ? 'Transfer stalled — tap Resume' : 'Network interrupted';
+    renderActiveFileTransfers();
+    syncAggregateTransferPill();
+    showToast(`${entry.name}: ${entry.error}`);
+    return false;
   }
+}
+
+async function uploadPcFile(file) {
+  const id = ++pcFileTransferSeq;
+  const entry = {
+    id,
+    file,
+    name: file.name || 'file',
+    total: file.size || 0,
+    loaded: 0,
+    pct: 0,
+    speedBps: 0,
+    etaSec: 0,
+    status: 'uploading',
+    error: '',
+    abortCtrl: null,
+    resumeState: null,
+  };
+  activeFileTransfers.set(id, entry);
+  renderActiveFileTransfers();
+  syncAggregateTransferPill();
+  return runPcFileTransfer(entry);
+}
+
+const HEAVY_FILE_BYTES = 25 * 1024 * 1024;
+async function sendPcFileBatch(list) {
+  const items = [...(list || [])].filter(f => f && typeof f.size === 'number');
+  if (!items.length) return;
+  const small = items.filter(f => f.size <= HEAVY_FILE_BYTES);
+  const heavy = items.filter(f => f.size > HEAVY_FILE_BYTES);
+
+  const runPool = async (arr, concurrency) => {
+    let idx = 0;
+    const worker = async () => {
+      while (idx < arr.length) {
+        const f = arr[idx++];
+        await uploadPcFile(f);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, arr.length) }, worker));
+  };
+
+  if (small.length) await runPool(small, 4);
+  if (heavy.length) await runPool(heavy, 1);
 }
 
 async function sendTextFromBar() {
@@ -1656,7 +1962,6 @@ async function sendTextFromBar() {
     sendBtn.classList.add('is-sending');
     setTimeout(() => sendBtn.classList.remove('is-sending'), 480);
   }
-  input.value = '';
   try {
     const r = await fetch('/api/text', {
       method: 'POST',
@@ -1664,8 +1969,11 @@ async function sendTextFromBar() {
       body: JSON.stringify({ body, source: 'pc', kind: 'text' }),
     });
     if (r.ok) {
+      input.value = '';
       showToast('Sent message to phone');
       await loadTexts();
+    } else {
+      showToast('Could not send message');
     }
   } catch {
     showToast('Could not send message');
@@ -1733,13 +2041,7 @@ function connectSse(forceReset = false) {
       }
       scheduleStats();
     } else if (type === 'deleted') {
-      if (msg?.id === 'all') {
-        captures = [];
-        selectedCaptures.clear();
-        captureSelectMode = false;
-        closeLightbox();
-        renderCaptures();
-      } else if (Array.isArray(msg?.ids)) {
+      if (Array.isArray(msg?.ids)) {
         const drop = new Set(msg.ids);
         const curCap = lightboxIdx !== -1 ? filteredSortedCaptures()[lightboxIdx] : null;
         captures = captures.filter(c => !drop.has(c.id));
@@ -1767,11 +2069,7 @@ function connectSse(forceReset = false) {
       }
       scheduleStats();
     } else if (type === 'file-deleted') {
-      if (msg?.id === 'all') {
-        files = [];
-        selectedFiles.clear();
-        renderFiles();
-      } else if (Array.isArray(msg?.ids)) {
+      if (Array.isArray(msg?.ids)) {
         const drop = new Set(msg.ids);
         files = files.filter(f => !drop.has(f.id));
         renderFiles();
@@ -1782,7 +2080,7 @@ function connectSse(forceReset = false) {
         loadFiles();
       }
       scheduleStats();
-    } else if (type === 'text' || type === 'text-deleted') {
+    } else if (type === 'text') {
       loadTexts();
     } else if (type === 'settings') {
       applySettingsBundle(msg);
@@ -1818,6 +2116,11 @@ function wireEvents() {
   wireGlassSelect($('#capture-sort'), val => {
     captureSort = val || 'new';
     renderCaptures();
+  });
+
+  wireGlassSelect($('#file-sort'), val => {
+    fileSort = val || 'new';
+    renderFiles();
   });
 
   wireGlassSelect($('#set-browser'), val => {
@@ -1925,9 +2228,17 @@ function wireEvents() {
       body: 'This permanently removes message history from both PC and phone.',
       ok: 'Clear History',
     })) return;
-    await fetch('/api/text', { method: 'DELETE' });
-    await loadTexts();
-    showToast('Cleared message history');
+    try {
+      const r = await fetch('/api/text', { method: 'DELETE' });
+      if (r.ok) {
+        await loadTexts();
+        showToast('Cleared message history');
+      } else {
+        showToast('Could not clear message history');
+      }
+    } catch {
+      showToast('Could not clear message history');
+    }
   });
 
   const openSettingsModal = () => {
@@ -2076,10 +2387,46 @@ function wireEvents() {
     const list = [...(e.target.files || [])];
     e.target.value = '';
     if (!list.length) return;
-    pcTransferTotal = list.length;
-    pcTransferDone = 0;
-    await runUploadWorkers(list, f => uploadPcFile(f));
+    await sendPcFileBatch(list);
   });
+
+  $('#pc-folder-input')?.addEventListener('change', async e => {
+    const list = [...(e.target.files || [])];
+    e.target.value = '';
+    if (!list.length) return;
+    showToast(`Sending ${list.length} file${list.length === 1 ? '' : 's'} from folder…`);
+    await sendPcFileBatch(list);
+  });
+
+  $('#files-search')?.addEventListener('input', e => {
+    fileSearchQuery = e.target.value || '';
+    renderFiles();
+  });
+
+  $('#file-dir-tabs')?.addEventListener('click', e => {
+    const btn = e.target.closest('.origin-btn');
+    if (!btn) return;
+    fileDirFilter = btn.dataset.dir || 'all';
+    for (const b of $('#file-dir-tabs').querySelectorAll('.origin-btn')) {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    renderFiles();
+  });
+
+  $('#files-select-all')?.addEventListener('click', () => {
+    const visible = filteredSortedFiles();
+    const allSel = visible.length > 0 && visible.every(f => selectedFiles.has(f.id));
+    if (allSel) {
+      for (const f of visible) selectedFiles.delete(f.id);
+    } else {
+      for (const f of visible) selectedFiles.add(f.id);
+    }
+    renderFiles();
+  });
+
+  $('#files-load-more')?.addEventListener('click', loadOlderFiles);
 
   $('#clear-captures')?.addEventListener('click', async () => {
     if (!captures.length) return;
@@ -2089,14 +2436,21 @@ function wireEvents() {
       ok: 'Delete All Photos',
     })) return;
     flushPcUndo();
-    const r = await fetch('/api/captures', { method: 'DELETE' });
-    if (r.ok) {
-      captures = [];
-      selectedCaptures.clear();
-      captureSelectMode = false;
-      renderCaptures();
-      loadStats();
-      showToast('Cleared photo library');
+    try {
+      const r = await fetch('/api/captures', { method: 'DELETE' });
+      if (r.ok) {
+        captures = [];
+        hasMoreCaptures = false;
+        selectedCaptures.clear();
+        captureSelectMode = false;
+        renderCaptures();
+        loadStats();
+        showToast('Cleared photo library');
+      } else {
+        showToast('Could not clear photo library');
+      }
+    } catch {
+      showToast('Could not clear photo library');
     }
   });
 
@@ -2111,16 +2465,22 @@ function wireEvents() {
       ok: 'Remove Selected',
     })) return;
     flushPcUndo();
-    const r = await fetch('/api/files', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids }),
-    });
-    if (r.ok) {
-      selectedFiles.clear();
-      await loadFiles();
-      await loadStats();
-      showToast(`Removed ${ids.length} file${ids.length === 1 ? '' : 's'}`);
+    try {
+      const r = await fetch('/api/files', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      if (r.ok) {
+        selectedFiles.clear();
+        await loadFiles();
+        await loadStats();
+        showToast(`Removed ${ids.length} file${ids.length === 1 ? '' : 's'}`);
+      } else {
+        showToast('Could not remove selected files');
+      }
+    } catch {
+      showToast('Could not remove selected files');
     }
   });
 
@@ -2132,13 +2492,19 @@ function wireEvents() {
       ok: 'Clear Files',
     })) return;
     flushPcUndo();
-    const r = await fetch('/api/files', { method: 'DELETE' });
-    if (r.ok) {
-      selectedFiles.clear();
-      files = [];
-      renderFiles();
-      loadStats();
-      showToast('Cleared shared files');
+    try {
+      const r = await fetch('/api/files', { method: 'DELETE' });
+      if (r.ok) {
+        selectedFiles.clear();
+        files = [];
+        renderFiles();
+        loadStats();
+        showToast('Cleared shared files');
+      } else {
+        showToast('Could not clear shared files');
+      }
+    } catch {
+      showToast('Could not clear shared files');
     }
   });
 
@@ -2202,11 +2568,30 @@ function wireEvents() {
       loadStats();
     }
   };
-  $('#save-storage-cap')?.addEventListener('click', saveStorageCap);
   $('#set-storage-cap')?.addEventListener('change', saveStorageCap);
   $('#set-storage-cap')?.addEventListener('input', () => {
     clearTimeout(storageCapTimer);
     storageCapTimer = setTimeout(saveStorageCap, 450);
+  });
+
+  let filesCapTimer = null;
+  const saveFilesCap = async () => {
+    const capMb = Number($('#set-files-cap')?.value || 2000);
+    if (!Number.isFinite(capMb) || capMb < 100) return;
+    const r = await fetch('/api/files-cap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capMb }),
+    });
+    if (r.ok) {
+      showSettingsSaved();
+      loadStats();
+    }
+  };
+  $('#set-files-cap')?.addEventListener('change', saveFilesCap);
+  $('#set-files-cap')?.addEventListener('input', () => {
+    clearTimeout(filesCapTimer);
+    filesCapTimer = setTimeout(saveFilesCap, 450);
   });
 
   let retentionTimer = null;
@@ -2220,11 +2605,34 @@ function wireEvents() {
     });
     if (r.ok) showSettingsSaved();
   };
-  $('#save-retention')?.addEventListener('click', saveRetention);
   $('#set-retention')?.addEventListener('change', saveRetention);
   $('#set-retention')?.addEventListener('input', () => {
     clearTimeout(retentionTimer);
     retentionTimer = setTimeout(saveRetention, 450);
+  });
+
+  const pickFolderNative = async (title) => {
+    try {
+      const r = await fetch('/api/pick-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      const data = await r.json().catch(() => null);
+      if (!r.ok) {
+        showToast(data?.error || 'Native folder picker unavailable on this OS');
+        return null;
+      }
+      return data?.path || null;
+    } catch {
+      showToast('Could not open folder picker');
+      return null;
+    }
+  };
+
+  $('#browse-media-dir')?.addEventListener('click', async () => {
+    const picked = await pickFolderNative('Choose ProofPipe media folder');
+    if (picked && $('#set-media-dir')) $('#set-media-dir').value = picked;
   });
 
   $('#save-media-dir')?.addEventListener('click', async () => {
@@ -2241,6 +2649,66 @@ function wireEvents() {
     } else {
       const err = await r.json().catch(() => ({}));
       showToast(err.error || 'Could not relocate media directory');
+    }
+  });
+
+  $('#browse-inbox-dir')?.addEventListener('click', async () => {
+    const picked = await pickFolderNative('Choose ProofPipe local inbox folder');
+    if (picked && $('#set-inbox-dir')) $('#set-inbox-dir').value = picked;
+  });
+
+  $('#save-inbox-dir')?.addEventListener('click', async () => {
+    const pathVal = $('#set-inbox-dir')?.value?.trim();
+    if (!pathVal) return;
+    const r = await fetch('/api/inbox-dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathVal }),
+    });
+    if (r.ok) {
+      showSettingsSaved('Inbox updated ✓');
+      showToast('Updated local inbox folder');
+    } else {
+      const err = await r.json().catch(() => ({}));
+      showToast(err.error || 'Could not update inbox folder');
+    }
+  });
+
+  $('#reset-inbox-dir')?.addEventListener('click', async () => {
+    const r = await fetch('/api/inbox-dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: null }),
+    });
+    if (r.ok) {
+      if ($('#set-inbox-dir')) $('#set-inbox-dir').value = '';
+      showSettingsSaved('Inbox reset ✓');
+      showToast('Reset inbox folder to default');
+    }
+  });
+
+  $('#export-backup-btn')?.addEventListener('click', async () => {
+    const btn = $('#export-backup-btn');
+    const dest = await pickFolderNative('Choose folder for ProofPipe backup');
+    if (!dest) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Exporting…'; }
+    try {
+      const r = await fetch('/api/backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: dest }),
+      });
+      const data = await r.json().catch(() => null);
+      if (r.ok) {
+        showSettingsSaved('Backup saved ✓');
+        showToast(`Backup exported (${fmtBytes(data?.bytes || 0)})`);
+      } else {
+        showToast(data?.error || 'Backup export failed');
+      }
+    } catch {
+      showToast('Backup export failed');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Export Backup…'; }
     }
   });
 
@@ -2376,35 +2844,99 @@ function wireEvents() {
     }
   });
 
-  // Full-window drag-and-drop overlay with depth counter (never flickers on child nodes)
+  // Recursively extract files from dropped folders (FileSystemEntry API)
+  const extractDroppedFiles = async (dataTransfer) => {
+    const items = [...(dataTransfer?.items || [])];
+    const entries = items
+      .map(i => (typeof i.webkitGetAsEntry === 'function' ? i.webkitGetAsEntry() : null))
+      .filter(Boolean);
+    if (!entries.length) return [...(dataTransfer?.files || [])];
+
+    const out = [];
+    const walk = async (entry) => {
+      if (!entry) return;
+      if (entry.isFile) {
+        const f = await new Promise(res => entry.file(res, () => res(null)));
+        if (f) out.push(f);
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        while (true) {
+          const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+          if (!batch.length) break;
+          for (const child of batch) await walk(child);
+        }
+      }
+    };
+    for (const entry of entries) await walk(entry);
+    return out;
+  };
+
+  // Full-window drag-and-drop overlay with drop-zone intent (Shared Files card sends everything raw)
   let dragDepth = 0;
+  const setDropOverlayMode = (overFilesCard) => {
+    const titleEl = $('#drop-hint-title');
+    const subEl = $('#drop-hint-sub');
+    const filesCard = $('#files-section');
+    filesCard?.classList.toggle('drag-files-target', !!overFilesCard);
+    if (titleEl) {
+      titleEl.textContent = overFilesCard ? 'Drop onto Shared Files' : 'Drop anywhere to transfer';
+    }
+    if (subEl) {
+      subEl.textContent = overFilesCard
+        ? 'All dropped files & folders (including full-size images) transfer untouched'
+        : 'Images are added to Photos & Captures · Other files & folders go to Shared Files';
+    }
+  };
+  const isOverFilesCard = (e) => {
+    const fc = $('#files-section');
+    if (!fc) return false;
+    const r = fc.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  };
+
   window.addEventListener('dragenter', e => {
     if (!e.dataTransfer?.types?.includes('Files')) return;
     e.preventDefault();
     dragDepth++;
+    setDropOverlayMode(isOverFilesCard(e));
     $('#drop-hint')?.classList.remove('hidden');
   });
   window.addEventListener('dragover', e => {
     if (!e.dataTransfer?.types?.includes('Files')) return;
     e.preventDefault();
+    setDropOverlayMode(isOverFilesCard(e));
   });
   window.addEventListener('dragleave', e => {
     e.preventDefault();
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0 || e.relatedTarget === null) {
       dragDepth = 0;
+      setDropOverlayMode(false);
       $('#drop-hint')?.classList.add('hidden');
     }
   });
   window.addEventListener('drop', async e => {
     e.preventDefault();
+    const forceFiles = isOverFilesCard(e);
     dragDepth = 0;
+    setDropOverlayMode(false);
     $('#drop-hint')?.classList.add('hidden');
-    const dropped = [...(e.dataTransfer?.files || [])];
+    const dropped = await extractDroppedFiles(e.dataTransfer);
     if (!dropped.length) return;
-    pcTransferTotal = dropped.length;
-    pcTransferDone = 0;
-    await runUploadWorkers(dropped, f => (f.type.startsWith('image/') ? uploadPhotoBlob(f, f.name) : uploadPcFile(f)));
+    if (forceFiles) {
+      await sendPcFileBatch(dropped);
+      return;
+    }
+    const photos = dropped.filter(f => f.type && f.type.startsWith('image/') && !f.type.includes('svg'));
+    const otherFiles = dropped.filter(f => !(f.type && f.type.startsWith('image/') && !f.type.includes('svg')));
+    if (photos.length) {
+      pcTransferTotal = photos.length;
+      pcTransferDone = 0;
+      await runUploadWorkers(photos, f => uploadPhotoBlob(f, f.name));
+    }
+    if (otherFiles.length) {
+      await sendPcFileBatch(otherFiles);
+    }
   });
 }
 
@@ -2463,10 +2995,10 @@ function initLiquidPointerAndRipples() {
     return {
       el,
       rect: null,
-      maxTilt: isRail ? 2.5 : (isModal ? 1.85 : 1.5),
-      maxSkew: isRail ? 0.65 : (isModal ? 0.48 : 0.42),
-      maxShift: isRail ? 2.5 : 3.2,
-      maxScale: isRail ? 0.0055 : 0.0035,
+      maxTilt: isRail ? 1.65 : (isModal ? 1.25 : 1.0),
+      maxSkew: isRail ? 0.42 : (isModal ? 0.32 : 0.26),
+      maxShift: isRail ? 1.6 : 2.1,
+      maxScale: isRail ? 0.0035 : 0.0024,
       rx: 0, ry: 0, skx: 0, sky: 0, tx: 0, ty: 0, s: 1, glow: 0, press: 0, nx: 0, ny: 0,
       dirtyWrite: false,
     };
@@ -2534,29 +3066,29 @@ function initLiquidPointerAndRipples() {
 
     // Prune expired ripples
     for (let i = ripples.length - 1; i >= 0; i--) {
-      if (now - ripples[i].t0 > 560) ripples.splice(i, 1);
+      if (now - ripples[i].t0 > 340) ripples.splice(i, 1);
     }
 
-    // 1) Warped ambient water-light caustics that bend toward the cursor
+    // 1) Subtle warped ambient water-light caustics that track the cursor rapidly
     if (pointerStrength > 0.01) {
-      const rx = 180;
+      const rx = 148;
       const g = ctx.createRadialGradient(curX, curY, 0, curX, curY, rx);
-      g.addColorStop(0, `rgba(100, 210, 255, ${(0.14 * pointerStrength).toFixed(4)})`);
-      g.addColorStop(0.45, `rgba(10, 132, 255, ${(0.07 * pointerStrength).toFixed(4)})`);
-      g.addColorStop(0.75, `rgba(48, 209, 88, ${(0.025 * pointerStrength).toFixed(4)})`);
+      g.addColorStop(0, `rgba(100, 210, 255, ${(0.055 * pointerStrength).toFixed(4)})`);
+      g.addColorStop(0.45, `rgba(10, 132, 255, ${(0.028 * pointerStrength).toFixed(4)})`);
+      g.addColorStop(0.75, `rgba(48, 209, 88, ${(0.01 * pointerStrength).toFixed(4)})`);
       g.addColorStop(1, 'rgba(10, 132, 255, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(Math.max(0, curX - rx), Math.max(0, curY - rx), rx * 2, rx * 2);
     }
 
-    // 2) Optical displacement mesh across the background: grid bends/bulges radially around cursor + ripples
+    // 2) Optical displacement mesh across the background: subtle fast bend around cursor + ripples
     const STEP = 44;
     const cols = Math.ceil(w / STEP) + 2;
     const rows = Math.ceil(h / STEP) + 2;
-    const warpR2 = 125 * 125;
+    const warpR2 = 110 * 110;
     const activeRipples = ripples.map(rp => {
-      const age = (now - rp.t0) / 560;
-      return { x: rp.x, y: rp.y, radius: age * 210, decay: (1 - age) * (1 - age) };
+      const age = (now - rp.t0) / 340;
+      return { x: rp.x, y: rp.y, radius: age * 195, decay: (1 - age) * (1 - age) };
     });
 
     const displace = (gx, gy) => {
@@ -2567,8 +3099,8 @@ function initLiquidPointerAndRipples() {
         const d2 = dx * dx + dy * dy;
         if (d2 < warpR2 && d2 > 0.01) {
           const dist = Math.sqrt(d2);
-          const falloff = Math.exp(-d2 / (62 * 62));
-          const push = 26 * pointerStrength * falloff * (1 - Math.exp(-dist / 18));
+          const falloff = Math.exp(-d2 / (54 * 54));
+          const push = 11 * pointerStrength * falloff * (1 - Math.exp(-dist / 16));
           ox += (dx / dist) * push;
           oy += (dy / dist) * push;
           glow = falloff * pointerStrength;
@@ -2580,12 +3112,12 @@ function initLiquidPointerAndRipples() {
         const dy = gy - rp.y;
         const dist = Math.hypot(dx, dy);
         const band = dist - rp.radius;
-        if (Math.abs(band) < 56 && dist > 1) {
-          const wave = Math.cos((band / 56) * Math.PI * 0.5);
-          const amp = 15 * rp.decay * wave * Math.sin(band * 0.12);
+        if (Math.abs(band) < 48 && dist > 1) {
+          const wave = Math.cos((band / 48) * Math.PI * 0.5);
+          const amp = 7 * rp.decay * wave * Math.sin(band * 0.13);
           ox += (dx / dist) * amp;
           oy += (dy / dist) * amp;
-          glow = Math.max(glow, rp.decay * wave * 0.85);
+          glow = Math.max(glow, rp.decay * wave * 0.65);
         }
       }
       return [gx + ox, gy + oy, glow];
@@ -2600,7 +3132,7 @@ function initLiquidPointerAndRipples() {
     }
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(130, 195, 255, 0.055)';
+    ctx.strokeStyle = 'rgba(130, 195, 255, 0.032)';
     ctx.beginPath();
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -2625,7 +3157,7 @@ function initLiquidPointerAndRipples() {
         const pD = pts[(r + 1) * cols + c];
         const gMax = Math.max(p0[2], pR[2], pD[2]);
         if (gMax < 0.04) continue;
-        ctx.strokeStyle = `rgba(130, 224, 255, ${(gMax * 0.34).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(130, 224, 255, ${(gMax * 0.14).toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(p0[0], p0[1]);
         ctx.lineTo(pR[0], pR[1]);
@@ -2681,19 +3213,19 @@ function initLiquidPointerAndRipples() {
       const tTx = nx * p.maxShift * prox;
       const tTy = ny * p.maxShift * prox;
       const tS = 1 + p.maxScale * prox - p.press * 0.0055;
-      const tGlow = dEdge2 === 0 ? prox : prox * 0.72;
+      const tGlow = (dEdge2 === 0 ? prox : prox * 0.65) * 0.72;
 
-      p.rx += (tRx - p.rx) * 0.42;
-      p.ry += (tRy - p.ry) * 0.42;
-      p.skx += (tSkx - p.skx) * 0.42;
-      p.sky += (tSky - p.sky) * 0.42;
-      p.tx += (tTx - p.tx) * 0.42;
-      p.ty += (tTy - p.ty) * 0.42;
-      p.s += (tS - p.s) * 0.46;
-      p.glow += (tGlow - p.glow) * 0.4;
-      p.nx += (nx - p.nx) * 0.42;
-      p.ny += (ny - p.ny) * 0.42;
-      p.press *= 0.72;
+      p.rx += (tRx - p.rx) * 0.58;
+      p.ry += (tRy - p.ry) * 0.58;
+      p.skx += (tSkx - p.skx) * 0.58;
+      p.sky += (tSky - p.sky) * 0.58;
+      p.tx += (tTx - p.tx) * 0.58;
+      p.ty += (tTy - p.ty) * 0.58;
+      p.s += (tS - p.s) * 0.6;
+      p.glow += (tGlow - p.glow) * 0.56;
+      p.nx += (nx - p.nx) * 0.58;
+      p.ny += (ny - p.ny) * 0.58;
+      p.press *= 0.65;
       if (p.press < 0.004) p.press = 0;
 
       const settled = Math.abs(p.rx - tRx) < 0.015 && Math.abs(p.ry - tRy) < 0.015 &&
@@ -2751,9 +3283,9 @@ function initLiquidPointerAndRipples() {
     const dx = targetX - curX;
     const dy = targetY - curY;
     const ds = targetStrength - pointerStrength;
-    curX += dx * 0.5;
-    curY += dy * 0.5;
-    pointerStrength += ds * 0.36;
+    curX += dx * 0.76;
+    curY += dy * 0.76;
+    pointerStrength += ds * 0.58;
 
     if (needsSurfaceUpdate) {
       needsSurfaceUpdate = false;

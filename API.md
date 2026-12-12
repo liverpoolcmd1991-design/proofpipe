@@ -30,7 +30,7 @@ Store one photo capture (`multipart/form-data`, 21 MB body limit, 20 MB per-file
 Returns `{ "id": 12, "file": "1717000000000-abc123.jpg", "duplicate": true }`.
 
 ### `POST /share`
-Web Share Target endpoint (`multipart/form-data`, 21 MB body limit). Stores shared image parts as phone captures and shared text/title/url fields as phone-to-PC text entries, then responds with `303` redirect to `/phone?shared=1`.
+Web Share Target endpoint (`multipart/form-data`, body limit `maxFileBytes + 8 MB`). Stores shared image parts (excluding SVG) as phone captures, stores all other shared file parts as phone-to-PC Shared Files, and stores shared text/title/url fields as phone-to-PC text entries, then responds with `303` redirect to `/phone?shared=1`.
 
 ---
 
@@ -58,6 +58,21 @@ Delete a single capture by ID. Returns `{ "ok": true }` or `404`.
 ### `POST /api/files`
 Upload a file (`multipart/form-data`, up to `MAX_FILE_BYTES`). Place `dir` (`'phone'` | `'pc'`) before the file part. Returns the stored file record.
 
+### `POST /api/files/raw`
+Zero-overhead raw binary upload (`Content-Type: application/octet-stream`, up to `MAX_FILE_BYTES`). Supply metadata via `X-File-Name` (URI-encoded), optional `X-File-Mime`, and `X-File-Dir` (`'phone'` | `'pc'`). Returns the stored file record.
+
+### `POST /api/files/chunked/init`
+Initializes a parallel resumable chunked upload session (`{ "name": string, "size": number, "mime"?: string, "dir"?: "phone"|"pc", "chunkSize"?: number }`). Pre-allocates the staging file on disk and returns `{ "id": "<24-hex>", "chunkSize": 8388608, "totalChunks": n }`.
+
+### `PUT /api/files/chunked/:id/:index`
+Streams a single binary chunk (`Content-Type: application/octet-stream`) directly to its exact byte offset (`index * chunkSize`) in the staging file. Safe to send in parallel or out of order, and idempotent for retries. Returns `{ "ok": true, "index": n, "received": count, "totalChunks": total }`.
+
+### `POST /api/files/chunked/:id/complete`
+Verifies every chunk has landed, atomically promotes the staging file into `files/`, inserts the SQLite row, hard-links (or clones) phone uploads to the inbox when enabled, and broadcasts `file` over SSE. Returns the stored file record.
+
+### `DELETE /api/files/chunked/:id`
+Cancels an in-flight chunked upload session and removes its staging file immediately. Returns `{ "ok": true }`.
+
 ### `GET /api/files?limit=20&before=<id>`
 Newest-first keyset-paginated list of transferred files (`limit` clamped to `1..200`).
 
@@ -65,10 +80,10 @@ Newest-first keyset-paginated list of transferred files (`limit` clamped to `1..
 Returns `{ "n": 3, "latest": 3 }`.
 
 ### `GET /file/:id`
-Streams the stored file with HTTP `Range` support (`206 Partial Content`) and `Content-Disposition`.
+Streams the stored file uncompressed (`compress: false`, 1 MB read buffer) with HTTP `Range` support (`206 Partial Content`), exact `Content-Length`, `X-Content-Type-Options: nosniff`, and `Content-Disposition`.
 
 ### `DELETE /api/files/:id`
-Delete a single transferred file by ID. Returns `{ "ok": true }` or `404`.
+Delete a single transferred file by ID (waits for active stream reads to finish). Returns `{ "ok": true }` or `404`.
 
 ### `DELETE /api/files`
 Delete all transferred files (when called with no body) or a specific set of IDs (`{ "ids": [3, 4] }`). Broadcasts a single coalesced `file-deleted` SSE event.
@@ -97,16 +112,16 @@ Delete a single text row by ID. Returns `{ "ok": true, "removed": 1 }`.
 Returns LAN IPv4 addresses, port, and scheme (`{ "ips": [...], "port": 8787, "scheme": "http" }`). When called with `device=phone`, records a phone presence heartbeat and outbox count.
 
 ### `GET /api/stats`
-Returns server version, capture count and byte usage, storage cap, file count/bytes, active media directory, phone presence status, and the 3 most recent arrivals.
+Returns server version, capture count and byte usage, capture storage cap, file count/bytes/`cap`/`maxFileBytes`, active media directory, phone presence status, and the 3 most recent arrivals.
 
 ### `GET /api/version`
-Returns `{ "version": "v1.24.0" }`.
+Returns `{ "version": "v1.29.0" }`.
 
 ### `POST /api/open-latest`
 Broadcasts an `open-latest` event and opens the newest capture on the host PC.
 
 ### `GET /api/settings`
-Returns the aggregated server settings bundle (`version`, `autoPaste`, `autoCleanup`, `filesInbox`, `quality`, `storageCap`, `retention`, `inboxDir`, `mediaDir`, `browser`).
+Returns the aggregated server settings bundle (`version`, `autoPaste`, `autoCleanup`, `filesInbox`, `quality`, `storageCap`, `filesCap`, `maxFileBytes`, `retention`, `inboxDir`, `mediaDir`, `browser`).
 
 ### `GET /api/autopaste`
 Returns `{ "auto": false }`.
@@ -137,6 +152,12 @@ Returns `{ "capMb": 500, "custom": false }`.
 
 ### `POST /api/storage-cap`
 Sets the capture storage cap in MB (`50..1048576` or `null` for default).
+
+### `GET /api/files-cap`
+Returns `{ "capMb": 2000, "custom": false }`.
+
+### `POST /api/files-cap`
+Sets the Shared Files storage cap in MB (`100..1048576` or `null` for default) and triggers cleanup if auto-cleanup is enabled.
 
 ### `GET /api/retention`
 Returns `{ "days": 0 }`.

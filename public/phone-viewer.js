@@ -682,7 +682,7 @@ const PPPhoneViewer = (() => {
       };
       function flickVelocity() {
         const s = samples;
-        if (s.length < 2) return 0;
+        if (s.length < 2) return { vx: 0, vy: 0 };
         const last = s[s.length - 1];
         let first = s[0];
         for (let i = s.length - 1; i >= 1; i--) {
@@ -830,7 +830,7 @@ const PPPhoneViewer = (() => {
           const dx = viewerZoom.tx;
           const { vx } = flickVelocity();
           const dir = dx < 0 ? 1 : -1;
-          const flick = Math.abs(vx) > FLICK_V && Math.sign(vx) === dir;
+          const flick = Math.abs(vx) > FLICK_V && Math.sign(vx) === Math.sign(dx);
           if ((Math.abs(dx) > stageW * COMMIT_FRAC || flick) && Math.abs(dx) > 24 && neighborFor(dir)) {
             dismissSwipeHint();
             commitAnimatedNav(dir);

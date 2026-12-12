@@ -63,21 +63,34 @@ const CANDIDATES = [
 function regDefaultPath(exeName) {
   return new Promise(resolve => {
     let remaining = 2;
+    let settled = false;
+    const done = val => {
+      if (settled) return;
+      if (val) { settled = true; resolve(val); return; }
+      if (--remaining === 0) { settled = true; resolve(null); }
+    };
     for (const hive of ['HKCU', 'HKLM']) {
       const key = `${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exeName}`;
       let out = '';
       let child;
       try { child = spawn('reg', ['query', key, '/ve'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); }
-      catch { if (--remaining === 0) resolve(null); continue; }
+      catch { done(null); continue; }
+      let hiveDone = false;
+      const finishHive = val => {
+        if (hiveDone) return;
+        hiveDone = true;
+        done(val);
+      };
       child.stdout.on('data', d => { out += d; });
-      child.on('error', () => {}); // 'close' still fires; handled below
+      child.on('error', () => finishHive(null));
       child.on('close', () => {
+        if (hiveDone) return;
         // reg.exe writes UTF-16LE (null-byte interleaved) when stdout is a
         // pipe on some Windows versions — strip the nulls or the regex misses
         const m = /\(Default\)\s+REG_SZ\s+(\S.*)/.exec(out.replace(/\0/g, ''));
         const p = m ? m[1].trim() : null;
-        if (!p) { if (--remaining === 0) resolve(null); return; }
-        fsp.access(p).then(() => resolve(p), () => { if (--remaining === 0) resolve(null); });
+        if (!p) { finishHive(null); return; }
+        fsp.access(p).then(() => finishHive(p), () => finishHive(null));
       });
     }
   });

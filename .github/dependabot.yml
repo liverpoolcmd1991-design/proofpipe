@@ -2,7 +2,7 @@ version: 2
 updates:
   # npm dependency updates. Caret ranges are kept on purpose (CONVENTIONS.md):
   # dependabot PRs land as explicit reviewable bumps rather than silent drift,
-  # which is how sharp/better-sqlite3 prebuild breakage gets caught before it
+  # which is how sharp prebuild breakage gets caught before it
   # lands on a user's machine.
   - package-ecosystem: "npm"
     directory: "/"

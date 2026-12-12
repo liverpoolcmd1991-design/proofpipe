@@ -206,12 +206,17 @@ async function drainPending() {
 // without a new SSE event). Idempotent + single-flight, so extra ticks are free.
 setInterval(drainPending, 5000);
 
+let retryTimer = 0;
 function scheduleRetry() {
   if (es) { try { es.close(); } catch {} es = null; }
+  clearTimeout(retryTimer);
   // backoff with jitter: thundering reconnects don't hammer the server
   const wait = Math.min(30000, retryDelay + Math.random() * 1000);
   retryDelay = Math.min(30000, retryDelay * 1.5);
-  setTimeout(() => connect().catch(() => { connecting = false; }), wait);
+  retryTimer = setTimeout(() => {
+    retryTimer = 0;
+    connect().catch(() => { connecting = false; });
+  }, wait);
 }
 
 connect().catch(() => { connecting = false; });

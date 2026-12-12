@@ -1,10 +1,14 @@
 // Bi-directional file transfers and durable IndexedDB file outbox for ProofPipe Phone PWA.
 const PPPhoneFiles = (() => {
+  const IDB_MAX_FILE_BYTES = 50 * 1024 * 1024;
+  const HEAVY_FILE_BYTES = 25 * 1024 * 1024;
+
   function create({
     $, SERVER, PPQueue, PPShared, flash, trapPhone, untrapPhone, syncOverlayHistory, confirmOpen,
     transferBegin, transferProgress, transferEnd, setTransferBatchRemaining, transferBatchSize,
     transferA11yName, getSortMode, applySort, stampSort, chipA11y, attachChipSwipe, markChipNew,
     dismissChipHint, getChipSwiping, setFilesDirty, getUndoLane, chipHHMM, chipTimestamp,
+    getMaxFileBytes, acquireWakeLock, releaseWakeLock, phoneConfirm,
   }) {
     let fileDb = null;
     let fileFlushing = false;
@@ -14,7 +18,9 @@ const PPPhoneFiles = (() => {
     let filesLoadBusy = false;
     let sheetFile = null;
     let sheetReturnFocus = null;
+    let xferSeq = 0;
     const xferFiles = []; // { id, name, bytes, mime, dir, created_at }
+    const liveTransfers = new Map(); // id -> { id, file, name, size, loaded, pct, bps, etaSec, state, error, controller, resumeState }
 
     const fmtFb = b => PPShared.fmtBytes(b, { nullable: true, compactKb: true });
     const undoIsFile = () => getUndoLane() === '#files';
@@ -88,29 +94,181 @@ const PPPhoneFiles = (() => {
       return revived;
     }
 
-    async function uploadFileXHR(blob, name) {
-      const label = name || 'file';
+    function renderLiveTransfers() {
+      const box = $('#phone-file-transfers');
+      if (!box) return;
+      const items = [...liveTransfers.values()];
+      box.classList.toggle('hidden', !items.length);
+      if (!items.length) {
+        box.replaceChildren();
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const t of items) {
+        const row = document.createElement('div');
+        row.className = 'pxfer-row' + (t.state === 'error' ? ' is-error' : '');
+
+        const head = document.createElement('div');
+        head.className = 'pxfer-head';
+        const nm = document.createElement('span');
+        nm.className = 'pxfer-name';
+        nm.textContent = t.name;
+
+        const actions = document.createElement('div');
+        actions.className = 'pxfer-actions';
+        if (t.state === 'uploading') {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'pxfer-btn';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {
+            t.cancelled = true;
+            try { t.controller && t.controller.abort(); } catch {}
+          };
+          actions.appendChild(cancelBtn);
+        } else if (t.state === 'error') {
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'pxfer-btn primary';
+          retryBtn.textContent = t.resumeState && t.resumeState.received && t.resumeState.received.length ? 'Resume' : 'Retry';
+          retryBtn.onclick = () => runTrackedUpload(t.file, t.name, { existingEntry: t });
+          const dismissBtn = document.createElement('button');
+          dismissBtn.type = 'button';
+          dismissBtn.className = 'pxfer-btn';
+          dismissBtn.textContent = 'Dismiss';
+          dismissBtn.onclick = () => {
+            const uid = t.resumeState && (t.resumeState.uploadId || t.resumeState.sessionId);
+            if (uid) {
+              fetch(`${SERVER}/api/files/chunked/${encodeURIComponent(uid)}`, { method: 'DELETE' }).catch(() => {});
+            }
+            liveTransfers.delete(t.id);
+            renderLiveTransfers();
+          };
+          actions.append(retryBtn, dismissBtn);
+        }
+        head.append(nm, actions);
+
+        const meta = document.createElement('div');
+        meta.className = 'pxfer-meta tnum';
+        if (t.state === 'error') {
+          meta.textContent = t.error || 'Transfer paused — tap Resume to continue';
+        } else {
+          const parts = [];
+          parts.push(`${fmtFb(t.loaded)} / ${fmtFb(t.size)}`);
+          if (t.bps > 0) parts.push(PPShared.fmtSpeed(t.bps));
+          if (t.etaSec != null && t.pct < 100) parts.push('~' + PPShared.fmtEta(t.etaSec));
+          else if (t.pct >= 100) parts.push('finalizing…');
+          meta.textContent = parts.join(' · ');
+        }
+
+        const track = document.createElement('div');
+        track.className = 'pxfer-track';
+        const fill = document.createElement('div');
+        fill.className = 'pxfer-fill';
+        fill.style.width = `${Math.max(0, Math.min(100, t.pct || 0))}%`;
+        track.appendChild(fill);
+
+        row.append(head, meta, track);
+        frag.appendChild(row);
+      }
+      box.replaceChildren(frag);
+    }
+
+    async function runTrackedUpload(blob, name, { existingEntry = null, showCard = true, queueOnFail = false } = {}) {
+      const label = name || (blob && blob.name) || 'file';
+      const size = blob ? blob.size : 0;
+      const entry = existingEntry || {
+        id: ++xferSeq,
+        file: blob,
+        name: label,
+        size,
+        loaded: 0,
+        pct: 0,
+        bps: 0,
+        etaSec: null,
+        state: 'uploading',
+        error: '',
+        cancelled: false,
+        controller: null,
+        resumeState: null,
+      };
+      entry.state = 'uploading';
+      entry.error = '';
+      entry.cancelled = false;
+      entry.controller = new AbortController();
+
+      const shouldShow = showCard && (size > 2 * 1024 * 1024 || !!existingEntry);
+      if (shouldShow) {
+        liveTransfers.set(entry.id, entry);
+        renderLiveTransfers();
+      }
+
       const tid = transferBegin(label, transferBatchSize());
-      const fd = new FormData();
-      fd.append('dir', 'phone'); // direction badge on the PC (declared BEFORE the file part)
-      fd.append('file', blob, label);
+      const releaseLock = acquireWakeLock ? await acquireWakeLock() : null;
+      let lastRender = 0;
       try {
-        const res = await PPShared.xhrPost(SERVER + '/api/files', fd, {
-          timeoutMs: 300000,
+        const res = await PPShared.uploadFileSmart(SERVER, blob, {
+          dir: 'phone',
+          name: label,
+          maxFileBytes: getMaxFileBytes ? getMaxFileBytes() : 0,
+          signal: entry.controller.signal,
+          resumeState: entry.resumeState,
+          onState: st => { entry.resumeState = st; },
           onProgress: p => {
-            if (p < 0) return;
-            transferProgress(tid, p);
-            transferA11yName(label, p);
+            entry.loaded = p.loaded;
+            entry.pct = p.pct;
+            entry.bps = p.speedBps || 0;
+            entry.etaSec = p.etaSec > 0 ? p.etaSec : null;
+            transferProgress(tid, p.pct);
+            transferA11yName(label, p.pct);
+            if (shouldShow) {
+              const now = Date.now();
+              if (now - lastRender >= 120 || p.pct >= 100) {
+                lastRender = now;
+                renderLiveTransfers();
+              }
+            }
           },
         });
-        if (!res.ok) {
-          const err = new Error('upload failed ' + res.status);
-          err.status = res.status;
-          throw err;
+        if (!res || !res.ok) {
+          throw Object.assign(
+            new Error(res?.reason || `HTTP ${res?.status || 'error'}`),
+            { status: res?.status || 0 }
+          );
         }
+        liveTransfers.delete(entry.id);
+        renderLiveTransfers();
+        if (existingEntry) flash(`Sent ${label} ✓`);
         return res.data;
+      } catch (e) {
+        if (entry.cancelled || (e && (e.aborted || e.message === 'aborted'))) {
+          if (e && typeof e === 'object') e.aborted = true;
+          liveTransfers.delete(entry.id);
+          renderLiveTransfers();
+          flash(`Cancelled ${label}`);
+          throw e;
+        }
+        if (e && e.status === 413) {
+          liveTransfers.delete(entry.id);
+          renderLiveTransfers();
+          throw e;
+        }
+        if (queueOnFail && size <= IDB_MAX_FILE_BYTES) {
+          liveTransfers.delete(entry.id);
+          renderLiveTransfers();
+          throw e;
+        }
+        if (shouldShow || size > IDB_MAX_FILE_BYTES) {
+          entry.state = 'error';
+          entry.error = (e && e.message) ? e.message : 'Connection interrupted — tap Resume';
+          liveTransfers.set(entry.id, entry);
+          renderLiveTransfers();
+        }
+        throw e;
       } finally {
         transferEnd(tid);
+        if (releaseLock) releaseLock();
+        else if (releaseWakeLock) releaseWakeLock();
       }
     }
 
@@ -125,9 +283,10 @@ const PPPhoneFiles = (() => {
           const v = job.value;
           if (PPQueue.decide(v) !== 'send') continue;
           try {
-            await uploadFileXHR(v.blob, v.name);
+            await runTrackedUpload(v.blob, v.name, { showCard: v.blob && v.blob.size > 2 * 1024 * 1024, queueOnFail: true });
             await fqueueDelete(job.key);
           } catch (e) {
+            if (e && e.aborted) break;
             const book = PPQueue.onFailure(v, e.status);
             const extra = book.poisoned ? { poisonReason: 'too-large' } : {};
             await new Promise(resolve => {
@@ -142,43 +301,72 @@ const PPPhoneFiles = (() => {
       } finally {
         fileFlushing = false;
         setTransferBatchRemaining(0);
-        const n = await fqueueCount();
-        const el = $('#file-queued');
-        el.classList.toggle('hidden', !n);
-        if (n) {
-          el.replaceChildren(
-            Object.assign(document.createElement('i'), { className: 'ic ic-file' }),
-            document.createTextNode(` ${n} file(s) queued — will send automatically`)
-          );
-        } else {
-          el.replaceChildren();
-        }
+        await syncFileQueueBanner();
+      }
+    }
+
+    async function syncFileQueueBanner() {
+      const n = await fqueueCount();
+      const el = $('#file-queued');
+      if (!el) return;
+      el.classList.toggle('hidden', !n);
+      if (n) {
+        el.replaceChildren(
+          Object.assign(document.createElement('i'), { className: 'ic ic-file' }),
+          document.createTextNode(` ${n} file(s) queued — will send automatically`)
+        );
+      } else {
+        el.replaceChildren();
       }
     }
 
     async function sendFiles(files) {
       const jobs = [...files].filter(f => f && f.size > 0);
       if (!jobs.length) return;
-      let qi = 0;
+      const smallJobs = jobs.filter(f => f.size <= HEAVY_FILE_BYTES);
+      const heavyJobs = jobs.filter(f => f.size > HEAVY_FILE_BYTES);
+      let queuedAny = false;
       setTransferBatchRemaining(jobs.length);
-      const worker = async () => {
-        while (qi < jobs.length) {
-          const f = jobs[qi++];
-          try {
-            await uploadFileXHR(f, f.name);
-            flash(`Sent ${f.name} ✓`);
-          } catch (e) {
+
+      const handleOne = async f => {
+        try {
+          await runTrackedUpload(f, f.name, {
+            showCard: f.size > 2 * 1024 * 1024,
+            queueOnFail: f.size <= IDB_MAX_FILE_BYTES,
+          });
+          flash(`Sent ${f.name} ✓`);
+        } catch (e) {
+          if (e && e.aborted) return;
+          if (e && e.status === 413) {
+            flash(e.message || `${f.name} is over the size cap`);
+            return;
+          }
+          if (f.size <= IDB_MAX_FILE_BYTES) {
             const key = await fqueueAdd({ blob: f, name: f.name, tries: 0, lastAttempt: 0 });
             if (key == null) flash(`Could not queue ${f.name} — try again when online`);
             else {
+              queuedAny = true;
               flash(`Offline — ${f.name} queued`);
-              if (e && e.status === 413) flash(`${f.name} is over the size cap — queued anyway`);
             }
+          } else {
+            flash(`${f.name} paused — tap Resume when back online`);
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(2, jobs.length) }, worker));
+
+      if (smallJobs.length) {
+        let qi = 0;
+        const worker = async () => {
+          while (qi < smallJobs.length) await handleOne(smallJobs[qi++]);
+        };
+        await Promise.all(Array.from({ length: Math.min(3, smallJobs.length) }, worker));
+      }
+      // Heavy files run one at a time, accelerated internally by parallel 8 MB chunks.
+      for (const f of heavyJobs) {
+        await handleOne(f);
+      }
       setTransferBatchRemaining(0);
+      if (queuedAny) await syncFileQueueBanner();
     }
 
     $('#file-input').onchange = e => {
@@ -196,6 +384,7 @@ const PPPhoneFiles = (() => {
         if (!r.ok) throw 0;
         const i = xferFiles.findIndex(x => x.id === f.id);
         if (i >= 0) xferFiles.splice(i, 1);
+        renderFiles(xferFiles);
         flash('File removed');
       } catch {
         flash('Delete failed — offline?');
@@ -208,12 +397,15 @@ const PPPhoneFiles = (() => {
       chip.className = 'file-chip';
       chip.dataset.id = String(f.id);
       const fromPc = f.dir !== 'phone';
+      const cat = PPShared.fileCategory ? PPShared.fileCategory(f.name, f.mime) : { kind: 'file', badge: 'FILE' };
       const thumb = document.createElement('span');
       thumb.className = 'f-thumb ' + (fromPc ? 'pc' : 'phone');
+      thumb.dataset.kind = cat.kind;
       thumb.setAttribute('aria-hidden', 'true');
-      const ico = document.createElement('i');
-      ico.className = 'ic ic-file';
-      thumb.appendChild(ico);
+      const extSpan = document.createElement('span');
+      extSpan.className = 'f-ext';
+      extSpan.textContent = cat.badge;
+      thumb.appendChild(extSpan);
       const meta = document.createElement('div');
       meta.className = 'f-meta';
       const nm = document.createElement('div');
@@ -318,6 +510,8 @@ const PPPhoneFiles = (() => {
       const whenTxt = formatted ? ' · ' + formatted : '';
       $('#file-sheet-sub').textContent = fmtFb(f.bytes)
         + (f.dir === 'phone' ? ' · sent from this phone' : ' · from your PC') + whenTxt;
+      const shareBtn = $('#file-sheet-share');
+      if (shareBtn) shareBtn.classList.toggle('hidden', typeof navigator === 'undefined' || !navigator.share);
       $('#file-sheet').classList.remove('hidden');
       sheetReturnFocus = document.activeElement;
       trapPhone($('#file-sheet'), $('#file-sheet-close'));
@@ -355,6 +549,34 @@ const PPPhoneFiles = (() => {
       window.open(`${SERVER}/file/${sheetFile.id}`, '_blank', 'noopener');
       closeFileSheet();
     };
+    const shareBtn = $('#file-sheet-share');
+    if (shareBtn) {
+      shareBtn.onclick = async () => {
+        if (!sheetFile || !navigator.share) return;
+        const f = sheetFile;
+        closeFileSheet();
+        try {
+          await navigator.share({
+            title: f.name,
+            text: f.name,
+            url: `${SERVER}/file/${f.id}`,
+          });
+        } catch {}
+      };
+    }
+    const delBtn = $('#file-sheet-delete');
+    if (delBtn) {
+      delBtn.onclick = async () => {
+        if (!sheetFile) return;
+        const f = sheetFile;
+        if (phoneConfirm) {
+          const ok = await phoneConfirm(`Delete “${f.name}”?`, 'Removes this file from ProofPipe.', 'Delete');
+          if (!ok) return;
+        }
+        closeFileSheet();
+        await deleteServerFile(f);
+      };
+    }
 
     return {
       initDb,

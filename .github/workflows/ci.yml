@@ -10,7 +10,7 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest # better-sqlite3 prebuilds + Windows-flake regression coverage (see PITFALLS.md)
+    runs-on: windows-latest # sharp prebuilds + Windows-flake regression coverage (see PITFALLS.md)
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

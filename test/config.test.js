@@ -1,8 +1,8 @@
 // Threadpool configuration contract (see the comment block atop server.js):
 // UV_THREADPOOL_SIZE is read ONCE at libuv pool init — which happens when the
-// first native module (better-sqlite3 / sharp) loads. `npm start` preloads
+// first native module (sharp) loads. `npm start` preloads
 // scripts/threadpool.cjs via --require for exactly this reason, and server.js
-// imports those two packages DYNAMICALLY after setting the env var.
+// imports sharp DYNAMICALLY after setting the env var.
 //
 // Nothing here can observe the live pool size from outside the process, so
 // these tests pin the CONTRACT: if any piece below drifts, the pool silently

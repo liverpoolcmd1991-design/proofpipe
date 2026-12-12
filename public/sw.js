@@ -1,7 +1,7 @@
 // Phone PWA service worker. Registered ONLY by phone.js; precaches the phone
 // shell under canonical query-stripped keys and serves network-first with
 // cache fallback when offline.
-const CACHE = 'proofpipe-v41';
+const CACHE = 'proofpipe-v43';
 const SHELL = [
   '/phone', '/phone.css', '/shared.js', '/queue.js', '/phone-viewer.js', '/phone-files.js', '/phone.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png',
@@ -24,14 +24,22 @@ self.addEventListener('activate', e => e.waitUntil(
 ));
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  // live data always hits the network (fresh captures, stats, SSE, uploads)
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/upload') || url.pathname.startsWith('/media')) return;
+  // live data and user transfers always hit the network (never cache up to 1 GB /file/ downloads)
+  if (
+    url.pathname.startsWith('/api')
+    || url.pathname.startsWith('/upload')
+    || url.pathname.startsWith('/media')
+    || url.pathname.startsWith('/file/')
+    || url.pathname === '/events'
+    || url.pathname === '/share'
+    || url.pathname === '/qr.png'
+  ) return;
   if (e.request.method !== 'GET') return;
   // NAVIGATIONS: network first (fresh HTML, never a cached shell against
-  // newer assets). Each successful navigation refreshes the cached copy so
-  // the offline fallback tracks the version you actually used last; on
-  // failure fall back to the last cached phone shell.
+  // newer assets). Only cache the /phone shell so other navigations never
+  // bloat CacheStorage; on failure fall back to the last cached phone shell.
   if (e.request.mode === 'navigate') {
+    if (url.pathname !== '/phone') return;
     e.respondWith((async () => {
       try {
         const net = await fetch(e.request);

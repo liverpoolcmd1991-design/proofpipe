@@ -229,9 +229,36 @@ export function registerCleanup(app, ctx) {
   }
 
   // ---------- transfer-file cleanup ----------
-  // own storage cap (PP_MAX_FILES_MB, default 2000 MB); oldest-first drop past 80%
-  const MAX_FILES_STORE = (Number(process.env.PP_MAX_FILES_MB) || 2000) * 1024 * 1024;
-  const FILES_CLEANUP_THRESHOLD = MAX_FILES_STORE * 0.8;
+  // own storage cap (PP_MAX_FILES_MB, default 2000 MB, user-adjustable via /api/files-cap);
+  // oldest-first drop past 80% of the cap.
+  const DEFAULT_MAX_FILES_MB = (Number(process.env.PP_MAX_FILES_MB) || 2000);
+  const maxFilesStoreBytes = () => (settings.filesCapMB || DEFAULT_MAX_FILES_MB) * 1024 * 1024;
+  app.get('/api/files-cap', () => ({
+    capMb: settings.filesCapMB || DEFAULT_MAX_FILES_MB,
+    capBytes: maxFilesStoreBytes(),
+    custom: settings.filesCapMB != null,
+  }));
+  app.post('/api/files-cap', (req, reply) => {
+    if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
+    const b = req.body || {};
+    if (b.capMb !== null && b.capMb !== undefined) {
+      const mb = Math.round(Number(b.capMb));
+      if (!Number.isFinite(mb) || mb < 100 || mb > 1024 * 1024) {
+        return reply.code(400).send({ error: 'cap must be 100–1048576 MB' });
+      }
+      settings.filesCapMB = mb;
+    } else {
+      settings.filesCapMB = null;
+    }
+    saveSettings();
+    runFileCleanup().catch(() => {});
+    return {
+      ok: true,
+      capMb: settings.filesCapMB || DEFAULT_MAX_FILES_MB,
+      capBytes: maxFilesStoreBytes(),
+      custom: settings.filesCapMB != null,
+    };
+  });
   // shared single-file deletion (used by the :id endpoint and the sweeper).
   // `silent` coalesces the per-row push for bulk sweeps — see removeCaptureRow.
   async function removeFileRow(row, { silent = false } = {}) {
@@ -239,6 +266,8 @@ export function registerCleanup(app, ctx) {
     // only subtract when a row actually died — concurrent cleanups must not double-count
     const info = stmts.deleteFile.run(String(row.id));
     let failed = false;
+    // Wait for any active /file/:id stream of this file before unlinking.
+    await awaitFileIdle(path.join(FILES, row.file));
     // retrying unlink: a file written moments ago can still be handle-locked
     if (await rmWithRetry(path.join(FILES, row.file))) failed = true;
     if (info.changes && row.bytes) {
@@ -257,7 +286,7 @@ export function registerCleanup(app, ctx) {
     fileCleanupRunning = true;
     try {
       let removed = 0;
-      while (bytes.files > FILES_CLEANUP_THRESHOLD) {
+      while (bytes.files > maxFilesStoreBytes() * 0.8) {
         const oldest = stmts.oldestFile.get();
         if (!oldest) break;
         await removeFileRow(oldest, { silent: true });
@@ -271,5 +300,15 @@ export function registerCleanup(app, ctx) {
     } finally { fileCleanupRunning = false; }
   }
 
-  return { runRetentionSweep, runAutoCleanup, runFileCleanup, removeCaptureRow, removeFileRow, maxStoreBytes, defaultMaxStoreMB: DEFAULT_MAX_STORE_MB };
+  return {
+    runRetentionSweep,
+    runAutoCleanup,
+    runFileCleanup,
+    removeCaptureRow,
+    removeFileRow,
+    maxStoreBytes,
+    defaultMaxStoreMB: DEFAULT_MAX_STORE_MB,
+    maxFilesStoreBytes,
+    defaultMaxFilesMB: DEFAULT_MAX_FILES_MB,
+  };
 }

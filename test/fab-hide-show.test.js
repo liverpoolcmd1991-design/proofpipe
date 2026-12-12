@@ -124,19 +124,33 @@ test('popup: arrow keys move and select the tabs (roving tabindex)', { skip: ski
   await settle(60);
 
   const caps = win.document.querySelector('#tab-caps');
+  const files = win.document.querySelector('#tab-files');
   const texts = win.document.querySelector('#tab-texts');
-  const selected = () => (caps.getAttribute('aria-selected') === 'true' ? 'caps' : 'texts');
+  const selected = () => (
+    caps.getAttribute('aria-selected') === 'true' ? 'caps'
+      : files.getAttribute('aria-selected') === 'true' ? 'files'
+        : 'texts'
+  );
   const key = (el, k) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true }));
 
   assert.equal(selected(), 'caps', 'captures starts selected');
   assert.equal(caps.tabIndex, 0, 'the selected tab is in the tab order');
-  assert.equal(texts.tabIndex, -1, 'the unselected tab is not');
+  assert.equal(files.tabIndex, -1, 'the unselected files tab is not');
+  assert.equal(texts.tabIndex, -1, 'the unselected texts tab is not');
 
   key(caps, 'ArrowRight');
   await settle(30);
-  assert.equal(selected(), 'texts', 'ArrowRight selects the next tab');
-  assert.equal(texts.tabIndex, 0, 'the roving tabindex followed');
+  assert.equal(selected(), 'files', 'ArrowRight selects the files tab');
+  assert.equal(files.tabIndex, 0, 'the roving tabindex followed to files');
   assert.equal(caps.tabIndex, -1);
+  assert.equal(texts.tabIndex, -1);
+  assert.equal(win.document.activeElement, files, 'focus follows the selection');
+
+  key(files, 'ArrowRight');
+  await settle(30);
+  assert.equal(selected(), 'texts', 'second ArrowRight selects the texts tab');
+  assert.equal(texts.tabIndex, 0, 'the roving tabindex followed to texts');
+  assert.equal(files.tabIndex, -1);
   assert.equal(win.document.activeElement, texts, 'focus follows the selection');
 
   // wraps in both directions, and Home/End jump to the ends

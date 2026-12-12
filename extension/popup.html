@@ -57,7 +57,7 @@
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12);
     display: flex; flex-direction: column; gap: 7px;
   }
-  .qsend-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .qsend-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
   .qbtn {
     background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border);
     color: var(--fg); border-radius: 999px;
@@ -182,6 +182,48 @@
   .titem-body { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .titem .when { color: var(--muted); font-size: 10.5px; margin-top: 4px; display: flex; align-items: center; gap: 5px; }
 
+  .fitem {
+    display: flex; gap: 9px; align-items: center; padding: 8px 9px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; margin-bottom: 7px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    transition: border-color .15s, background .15s, transform .08s;
+  }
+  .fitem:hover { border-color: var(--border-strong); background: var(--panel-2); }
+  .fitem:active { transform: translateY(1px); }
+  .fitem:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--border-strong); }
+  .fitem.copied { border-color: var(--accent); background: var(--accent-soft); animation: ppExtCopied 0.3s cubic-bezier(0.2, 0.9, 0.25, 1); }
+  .fitem-badge {
+    flex: none; width: 38px; height: 32px; border-radius: 8px;
+    display: grid; place-items: center;
+    font-size: 9.5px; font-weight: 800; letter-spacing: .03em;
+    background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .fitem-badge[data-kind="video"]   { color: #c4b5fd; background: rgba(139, 92, 246, 0.2); border-color: rgba(139, 92, 246, 0.35); }
+  .fitem-badge[data-kind="audio"]   { color: #f9a8d4; background: rgba(236, 72, 153, 0.18); border-color: rgba(236, 72, 153, 0.32); }
+  .fitem-badge[data-kind="archive"] { color: #fcd34d; background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.34); }
+  .fitem-badge[data-kind="pdf"]     { color: #fca5a5; background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.34); }
+  .fitem-badge[data-kind="doc"]     { color: #93c5fd; background: rgba(59, 130, 246, 0.18); border-color: rgba(59, 130, 246, 0.34); }
+  .fitem-badge[data-kind="code"]    { color: #6ee7b7; background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.34); }
+  .fitem-badge[data-kind="image"]   { color: #67e8f9; background: rgba(6, 182, 212, 0.18); border-color: rgba(6, 182, 212, 0.34); }
+  .fitem-main { flex: 1; min-width: 0; }
+  .fitem-name {
+    font-size: 12px; font-weight: 600; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fitem-meta {
+    display: flex; align-items: center; gap: 5px; margin-top: 2px;
+    font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fitem-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .fitem-link {
+    width: 24px; height: 24px; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05);
+    color: var(--muted); cursor: pointer; display: grid; place-items: center;
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  .fitem-link:hover { color: #7dd3fc; border-color: rgba(100, 210, 255, 0.45); background: rgba(10, 132, 255, 0.16); }
+
   /* error detail stays selectable for troubleshooting */
   .empty {
     color: var(--muted); text-align: center; padding: 18px 10px; line-height: 1.55;
@@ -282,6 +324,7 @@
   .ic-shot { --m: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></svg>'); }
   .ic-send { --m: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>'); }
   .ic-search { --m: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'); }
+  .ic-file { --m: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>'); }
 
   /* copy confirmation flash */
   .item.copied, .titem.copied { border-color: var(--accent); background: var(--accent-soft); }
@@ -312,11 +355,11 @@
     z-index: 1;
   }
 
-  .qbtn, .tab, .item, .titem, #open-workbench, #sync, #quick-send-btn, .unhide, .recovery-btn {
+  .qbtn, .tab, .item, .titem, .fitem, #open-workbench, #sync, #quick-send-btn, .unhide, .recovery-btn {
     position: relative;
     overflow: hidden;
   }
-  .qbtn::before, .tab::before, .item::before, .titem::before,
+  .qbtn::before, .tab::before, .item::before, .titem::before, .fitem::before,
   #open-workbench::before, #sync::before, .unhide::before, .recovery-btn::before {
     content: '';
     position: absolute;
@@ -355,7 +398,7 @@
   .item.copied, .titem.copied { animation: ppExtCopied 0.3s cubic-bezier(0.2, 0.9, 0.25, 1); }
   @keyframes ppExtCopied { 50% { transform: scale(1.025); } }
 
-  .qsend, .tabs, .ext-advanced, .item, .titem {
+  .qsend, .tabs, .ext-advanced, .item, .titem, .fitem {
     transform: perspective(720px)
       translate3d(var(--pw-tx, 0px), var(--pw-ty, 0px), 0)
       rotateX(var(--pw-rx, 0deg))
@@ -406,8 +449,10 @@
   </header>
   <section class="qsend" aria-label="Quick send to phone">
     <div class="qsend-bar">
-      <button id="send-tab-link" class="qbtn" title="Send the active tab URL to your phone" aria-label="Send active tab link to phone"><i class="ic ic-link" aria-hidden="true"></i> Tab Link</button>
-      <button id="send-tab-shot" class="qbtn" title="Capture visible tab screenshot and send to phone & workbench" aria-label="Capture visible tab screenshot"><i class="ic ic-shot" aria-hidden="true"></i> Screenshot</button>
+      <button id="send-tab-link" class="qbtn" title="Send the active tab URL to your phone" aria-label="Send active tab link to phone"><i class="ic ic-link" aria-hidden="true"></i> Link</button>
+      <button id="send-tab-shot" class="qbtn" title="Capture visible tab screenshot and send to phone & workbench" aria-label="Capture visible tab screenshot"><i class="ic ic-shot" aria-hidden="true"></i> Shot</button>
+      <button id="send-file-btn" class="qbtn" title="Send files to your phone & workbench" aria-label="Send files to phone"><i class="ic ic-file" aria-hidden="true"></i> File</button>
+      <input id="quick-file-input" type="file" multiple hidden>
     </div>
     <div class="qsend-compose">
       <textarea id="quick-text" rows="1" placeholder="Send note or URL to phone…" aria-label="Send note or URL to phone"></textarea>
@@ -416,14 +461,15 @@
   </section>
   <div class="tabs" role="tablist" aria-label="ProofPipe panels">
     <button id="tab-caps" class="tab active" role="tab" aria-selected="true" aria-controls="list">Captures</button>
-    <button id="tab-texts" class="tab" role="tab" aria-selected="false" aria-controls="list">Texts from phone</button>
+    <button id="tab-files" class="tab" role="tab" aria-selected="false" aria-controls="list">Files</button>
+    <button id="tab-texts" class="tab" role="tab" aria-selected="false" aria-controls="list" aria-label="Texts from phone">Texts</button>
   </div>
   <div class="search-row">
     <i class="ic ic-search" aria-hidden="true"></i>
-    <input id="search-input" type="search" placeholder="Filter captures &amp; texts…" aria-label="Filter captures and texts">
+    <input id="search-input" type="search" placeholder="Filter captures, files &amp; texts…" aria-label="Filter captures, files, and texts">
     <button id="search-clear" class="hidden" type="button" title="Clear filter" aria-label="Clear filter">×</button>
   </div>
-  <div class="list" id="list" role="tabpanel" aria-labelledby="tab-caps" aria-label="Captures and texts"><div class="empty">Loading…</div></div>
+  <div class="list" id="list" role="tabpanel" aria-labelledby="tab-caps" aria-label="Captures, files, and texts"><div class="empty">Loading…</div></div>
   <div class="status" id="status" role="status"></div>
   <button id="unhide" class="unhide">Show p button on this site</button>
   <div class="notice hidden" id="notice"></div>

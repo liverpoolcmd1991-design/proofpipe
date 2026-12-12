@@ -20,8 +20,8 @@ export function registerBackup(app, ctx) {
     if (ip !== '127.0.0.1' && ip !== '::1') return reply.code(403).send({ error: 'available from this PC only' });
     if (backupRunning) return reply.code(409).send({ error: 'a backup is already running' });
     const raw = String((req.body || {}).dir || '').trim();
-    if (!raw) return reply.code(400).send({ error: 'an absolute destination folder is required' });
-    const dir = path.resolve(raw);
+    if (!raw || !path.isAbsolute(raw)) return reply.code(400).send({ error: 'an absolute destination folder is required' });
+    const dir = path.normalize(raw);
     let probeFile = '';
     try {
       const st = await fsp.stat(dir);
@@ -66,8 +66,11 @@ export function registerBackup(app, ctx) {
       // 4) zip with PowerShell (repo already shells out to PS for the picker;
       // no new npm deps). -Force overwrites a same-second name collision.
       await new Promise((resolve, reject) => {
-        const ps = `Compress-Archive -Path '${stage.replace(/'/g, "''")}\\*' -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
-        const z = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: ['ignore', 'ignore', 'pipe'] });
+        const ps = 'Get-ChildItem -LiteralPath $env:PP_STAGE | Compress-Archive -DestinationPath $env:PP_ZIP -Force';
+        const z = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+          stdio: ['ignore', 'ignore', 'pipe'],
+          env: { ...process.env, PP_STAGE: stage, PP_ZIP: zipPath },
+        });
         let err = '';
         z.stderr.on('data', d => { err += d; });
         z.on('close', code => code === 0 ? resolve() : reject(new Error(err.trim() || `Compress-Archive exited ${code}`)));

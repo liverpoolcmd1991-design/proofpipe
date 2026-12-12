@@ -122,9 +122,8 @@ test('backup writes a zip containing DB, settings and media; staging is cleaned'
   }
   // the DB inside the backup must have the capture row (checkpoint worked)
   // — verified indirectly: the live DB is 20KB+ after checkpoint, so a copy
-  // that captured pre-checkpoint state would be suspiciously small. The row
-  // check itself would need better-sqlite3 opening the copied file; keep the
-  // test dependency-free and rely on the file-presence asserts above.
+  // that captured pre-checkpoint state would be suspiciously small. Keep the
+  // test lightweight and rely on the file-presence asserts above.
 });
 
 test('backup refuses relative or missing dir, unwritable dir (400)', async () => {

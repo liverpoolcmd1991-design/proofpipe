@@ -127,3 +127,17 @@ test('relocation moves captures + files live; serving follows', async () => {
   assert.ok(fs.existsSync(path.join(dataDir, 'captures', cap.file)));
   assert.equal((await fetch(`${BASE}/media/${cap.file}`)).status, 200);
 });
+
+test('inbox-dir refuses the exact captures or files directory as well as subfolders', async () => {
+  const postInbox = p => fetch(`${BASE}/api/inbox-dir`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: p }),
+  });
+  assert.equal((await postInbox(path.join(dataDir, 'captures'))).status, 400);
+  assert.equal((await postInbox(path.join(dataDir, 'files'))).status, 400);
+  assert.equal((await postInbox(path.join(dataDir, 'captures', 'nested'))).status, 400);
+  const custom = path.join(dataDir, 'custom-inbox');
+  assert.equal((await postInbox(custom)).status, 200);
+  assert.equal((await postInbox(null)).status, 200);
+});

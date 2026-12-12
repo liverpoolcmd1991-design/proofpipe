@@ -32,7 +32,7 @@ export function sanitizeDisplayName(raw) {
   s = Array.from(s).filter(c => { const n = c.codePointAt(0); return n >= 32 && n !== 127; }).join("").trim(); // strip control chars
   if (s.length > 200) {
     const dot = s.lastIndexOf('.');
-    const ext = dot > 0 ? s.slice(dot) : '';
+    const ext = dot > 0 && s.length - dot <= 20 ? s.slice(dot) : '';
     s = s.slice(0, 200 - ext.length) + ext;
   }
   if (!s || s === '.' || s === '..') s = 'file';

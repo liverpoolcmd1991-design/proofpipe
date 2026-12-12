@@ -2677,6 +2677,210 @@ input[type="range"]::-moz-range-thumb {
   to { transform: translateX(120%); }
 }
 
+/* Topbar quick-jump navigation */
+.topbar-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.jump-link {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--muted);
+  text-decoration: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.jump-link:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-strong);
+}
+
+@media (max-width: 720px) {
+  .topbar-jump {
+    display: none;
+  }
+}
+
+/* Dual storage meter labels & Shared Files bar */
+.rail-meter-label {
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--text);
+  margin-top: 6px;
+}
+
+.rail-meter-label:first-of-type {
+  margin-top: 0;
+}
+
+#files-meter-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5e5ce6, #64d2ff, #30d158);
+  transition: width 0.22s var(--spring);
+}
+
+/* Shared Files toolbar & drop target highlight */
+.workbench-card.drag-files-target {
+  border-color: rgba(100, 210, 255, 0.72);
+  box-shadow:
+    0 0 0 2px rgba(100, 210, 255, 0.28),
+    0 16px 38px rgba(0, 0, 0, 0.45);
+}
+
+.files-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.files-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+  max-width: 340px;
+}
+
+.files-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* File type badges & stacked info */
+.file-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.file-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-strong);
+}
+
+.file-type-badge.kind-pdf { background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.36); color: #ff8a80; }
+.file-type-badge.kind-video { background: rgba(191, 90, 242, 0.18); border-color: rgba(191, 90, 242, 0.38); color: #dfb0ff; }
+.file-type-badge.kind-audio { background: rgba(255, 159, 10, 0.16); border-color: rgba(255, 159, 10, 0.36); color: #ffd080; }
+.file-type-badge.kind-archive { background: rgba(255, 214, 10, 0.14); border-color: rgba(255, 214, 10, 0.34); color: #ffe680; }
+.file-type-badge.kind-app { background: rgba(48, 209, 88, 0.16); border-color: rgba(48, 209, 88, 0.38); color: #7ef09b; }
+.file-type-badge.kind-code { background: rgba(100, 210, 255, 0.16); border-color: rgba(100, 210, 255, 0.36); color: #9be4ff; }
+.file-type-badge.kind-doc { background: rgba(10, 132, 255, 0.18); border-color: rgba(10, 132, 255, 0.4); color: #8ac5ff; }
+.file-type-badge.kind-image { background: rgba(94, 92, 230, 0.18); border-color: rgba(94, 92, 230, 0.4); color: #b7b5ff; }
+
+/* Live per-file active transfer queue */
+.file-transfers-active {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.xfer-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: rgba(10, 132, 255, 0.1);
+  border: 1px solid rgba(100, 210, 255, 0.28);
+}
+
+.xfer-row.is-failed {
+  background: rgba(255, 69, 58, 0.1);
+  border-color: rgba(255, 105, 97, 0.34);
+}
+
+.xfer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.xfer-name {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.xfer-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.xfer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.xfer-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.xfer-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.xfer-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0a84ff, #64d2ff, #30d158);
+  transition: width 0.14s linear;
+}
+
+.xfer-row.is-failed .xfer-fill {
+  background: rgba(255, 105, 97, 0.72);
+}
+
+/* Settings folder controls */
+.setting-path-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pp-bg-warp,
   .pp-ripple,

@@ -62,11 +62,13 @@ export function createSseHub(app, { logEvent = () => {}, maxClients = 100, onPho
   // FD-exhaustion guard on an open LAN: past the cap, drop the OLDEST — a
   // refresh storm must never exhaust file descriptors.
   app.get('/events', (req, reply) => {
+    reply.hijack();
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
     });
     reply.raw.write('retry: 2000\n\n');
     if (sseClients.size >= maxClients) {

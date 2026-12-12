@@ -393,3 +393,202 @@ test('SSE pushes file + file-deleted in the shape both UIs consume (m.row)', asy
     try { await reader.cancel(); } catch {}
   }
 });
+
+test('sanitizeDisplayName caps filenames with ultra-long extensions and /file/:id sends nosniff', async () => {
+  const { sanitizeDisplayName } = await import('../server/util.js');
+  const weird = `a.${'x'.repeat(260)}`;
+  assert.ok(sanitizeDisplayName(weird).length <= 200, 'filename length must stay <= 200');
+  const normalLong = `${'b'.repeat(240)}.tar.gz`;
+  const capped = sanitizeDisplayName(normalLong);
+  assert.equal(capped.length, 200);
+  assert.ok(capped.endsWith('.gz'));
+
+  const row = await (await uploadFile('pc', 'nosniff.txt', Buffer.from('hello'))).json();
+  const res = await fetch(`${BASE}/file/${row.id}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  await fetch(`${BASE}/api/files/${row.id}`, { method: 'DELETE' });
+});
+
+test('/file/:id streams uncompressed with exact Content-Length even when client sends Accept-Encoding', async () => {
+  const payload = Buffer.from('compressible-text-'.repeat(2000));
+  const row = await (await uploadFile('pc', 'raw-stream.txt', payload, 'text/plain')).json();
+  const res = await fetch(`${BASE}/file/${row.id}`, {
+    headers: { 'Accept-Encoding': 'gzip, deflate, br' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-encoding'), null, 'file downloads must bypass gzip/brotli compression');
+  assert.equal(Number(res.headers.get('content-length')), payload.length, 'exact Content-Length preserved');
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(payload));
+  await fetch(`${BASE}/api/files/${row.id}`, { method: 'DELETE' });
+});
+
+test('POST /api/files/raw uploads raw binary stream, enforces 413 cap and CSRF', async () => {
+  const payload = Buffer.from('raw binary stream payload 0123456789');
+  const up = await fetch(`${BASE}/api/files/raw`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent('archive 2026.zip'),
+      'X-File-Mime': 'application/zip',
+      'X-File-Dir': 'phone',
+    },
+    body: payload,
+  });
+  assert.equal(up.status, 200);
+  const row = await up.json();
+  assert.equal(row.name, 'archive 2026.zip');
+  assert.equal(row.dir, 'phone');
+  assert.equal(row.bytes, payload.length);
+
+  const got = await fetch(`${BASE}/file/${row.id}`);
+  assert.ok(Buffer.from(await got.arrayBuffer()).equals(payload));
+
+  // Verify hard-link inbox mirroring shares the same inode on same filesystem
+  const inboxPath = path.join(dataDir, 'inbox', 'archive 2026.zip');
+  const end = Date.now() + 4000;
+  while (Date.now() < end && !fs.existsSync(inboxPath)) await new Promise(r => setTimeout(r, 80));
+  assert.ok(fs.existsSync(inboxPath), 'raw phone upload mirrored to inbox');
+  const stStore = fs.statSync(path.join(dataDir, 'files', row.file));
+  const stInbox = fs.statSync(inboxPath);
+  assert.equal(stStore.ino, stInbox.ino, 'same-filesystem inbox mirror uses zero-copy hard link');
+
+  // Over-cap rejected with 413
+  const big = Buffer.alloc(2 * 1024 * 1024, 9);
+  const over = await fetch(`${BASE}/api/files/raw`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'huge.bin' },
+    body: big,
+  });
+  assert.equal(over.status, 413);
+
+  // CSRF rejected with 403
+  const evil = await fetch(`${BASE}/api/files/raw`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'x.bin', Origin: 'https://evil.example' },
+    body: Buffer.from('x'),
+  });
+  assert.equal(evil.status, 403);
+
+  await fetch(`${BASE}/api/files/${row.id}`, { method: 'DELETE' });
+});
+
+test('parallel out-of-order chunked upload lifecycle, resume check, and cancel cleanup', async () => {
+  // 3 chunks (256 KB + 256 KB + 100 KB = 612 KB, under the 1 MB test cap)
+  const chunkSize = 256 * 1024;
+  const c0 = Buffer.alloc(chunkSize, 0x11);
+  const c1 = Buffer.alloc(chunkSize, 0x22);
+  const c2 = Buffer.alloc(100 * 1024, 0x33);
+  const full = Buffer.concat([c0, c1, c2]);
+
+  const init = await fetch(`${BASE}/api/files/chunked/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'heavy.bin', size: full.length, mime: 'application/octet-stream', dir: 'pc', chunkSize }),
+  });
+  assert.equal(init.status, 200);
+  const sess = await init.json();
+  assert.match(sess.id, /^[0-9a-f]{24}$/);
+  assert.equal(sess.totalChunks, 3);
+
+  // Upload chunks out-of-order in parallel (2 and 0 first)
+  const [p2, p0] = await Promise.all([
+    fetch(`${BASE}/api/files/chunked/${sess.id}/2`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: c2,
+    }),
+    fetch(`${BASE}/api/files/chunked/${sess.id}/0`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: c0,
+    }),
+  ]);
+  assert.equal(p2.status, 200);
+  assert.equal(p0.status, 200);
+
+  // Premature complete reports missing chunk 1
+  const early = await fetch(`${BASE}/api/files/chunked/${sess.id}/complete`, { method: 'POST' });
+  assert.equal(early.status, 400);
+  const earlyBody = await early.json();
+  assert.deepEqual(earlyBody.missing, [1]);
+
+  // Send missing chunk 1 and finalize
+  const p1 = await fetch(`${BASE}/api/files/chunked/${sess.id}/1`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: c1,
+  });
+  assert.equal(p1.status, 200);
+  const fin = await fetch(`${BASE}/api/files/chunked/${sess.id}/complete`, { method: 'POST' });
+  assert.equal(fin.status, 200);
+  const row = await fin.json();
+  assert.equal(row.name, 'heavy.bin');
+  assert.equal(row.bytes, full.length);
+
+  // Downloaded bytes match exact concatenation
+  const dl = Buffer.from(await (await fetch(`${BASE}/file/${row.id}`)).arrayBuffer());
+  assert.ok(dl.equals(full), 'reassembled chunked file is byte-identical');
+  await fetch(`${BASE}/api/files/${row.id}`, { method: 'DELETE' });
+
+  // Cancel cleans up staging temp file
+  const init2 = await (await fetch(`${BASE}/api/files/chunked/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'abort.bin', size: 1024, dir: 'pc', chunkSize: 1024 }),
+  })).json();
+  const cancelRes = await fetch(`${BASE}/api/files/chunked/${init2.id}`, { method: 'DELETE' });
+  assert.equal(cancelRes.status, 200);
+  const filesOnDisk = fs.readdirSync(path.join(dataDir, 'files'));
+  assert.ok(!filesOnDisk.some(f => f.includes(init2.id)), 'cancelled staging file removed');
+});
+
+test('GET/POST /api/files-cap validates, persists, updates stats, and enforces CSRF', async () => {
+  const before = await fetch(`${BASE}/api/files-cap`).then(r => r.json());
+  assert.equal(typeof before.capMb, 'number');
+
+  const bad = await fetch(`${BASE}/api/files-cap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ capMb: 10 }),
+  });
+  assert.equal(bad.status, 400);
+
+  const evil = await fetch(`${BASE}/api/files-cap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ capMb: 4096 }),
+  });
+  assert.equal(evil.status, 403);
+
+  const ok = await fetch(`${BASE}/api/files-cap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ capMb: 4096 }),
+  });
+  assert.equal(ok.status, 200);
+  const set = await ok.json();
+  assert.equal(set.capMb, 4096);
+  assert.equal(set.custom, true);
+
+  const stats = await fetch(`${BASE}/api/stats`).then(r => r.json());
+  assert.equal(stats.files.cap, 4096 * 1024 * 1024);
+  assert.equal(stats.files.maxFileBytes, 1024 * 1024);
+
+  // Reset back to default
+  const reset = await fetch(`${BASE}/api/files-cap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ capMb: null }),
+  });
+  assert.equal(reset.status, 200);
+  assert.equal((await reset.json()).custom, false);
+});
+
+test('POST /share routes non-image shared files into Shared Files', async () => {
+  const fd = new FormData();
+  fd.append('files', new Blob([Buffer.from('%PDF-1.7 shared doc')], { type: 'application/pdf' }), 'shared-contract.pdf');
+  const res = await fetch(`${BASE}/share`, { method: 'POST', body: fd, redirect: 'manual' });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/phone?shared=1');
+
+  const list = await fetch(`${BASE}/api/files`).then(r => r.json());
+  const match = list.find(f => f.name === 'shared-contract.pdf' && f.dir === 'phone');
+  assert.ok(match, 'shared PDF landed in Shared Files');
+  await fetch(`${BASE}/api/files/${match.id}`, { method: 'DELETE' });
+});
+

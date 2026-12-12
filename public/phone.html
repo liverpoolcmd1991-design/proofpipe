@@ -129,6 +129,7 @@
   </div>
   <div id="text-queued" class="muted hidden" aria-live="polite"></div>
   <div id="file-queued" class="muted hidden" aria-live="polite"></div>
+  <div id="phone-file-transfers" class="phone-xfer-list hidden" aria-live="polite"></div>
 
   <!-- ONE unified "from your PC" lane: texts/captures the PC sent sit above the
        transferred files. It replaces two lanes that each reserved a 78px slot
@@ -139,6 +140,7 @@
     <div class="inbox-heading"><span class="eyebrow">From your PC</span></div>
     <div id="text-in" class="text-in hidden"></div>
     <button id="text-load-more" class="linkbtn lane-more hidden" type="button">Show older texts</button>
+    <div id="files-subheading" class="inbox-subheading hidden"><span class="eyebrow">Shared files</span></div>
     <div id="files" class="hidden"></div>
     <button id="files-load-more" class="linkbtn lane-more hidden" type="button">Load older transfers</button>
     <!-- ONE tip for ONE gesture. Both lanes swipe down to remove, and both hints
@@ -234,8 +236,10 @@
     <div class="fsh-name" id="file-sheet-name"></div>
     <div class="fsh-sub" id="file-sheet-sub"></div>
     <div class="fsh-actions">
-      <button id="file-sheet-save" class="vbtn"><i class="ic ic-download"></i>&nbsp;Save</button>
-      <button id="file-sheet-open" class="vbtn"><i class="ic ic-monitor"></i>&nbsp;Open</button>
+      <button id="file-sheet-save" class="vbtn" type="button"><i class="ic ic-download"></i>&nbsp;Save</button>
+      <button id="file-sheet-open" class="vbtn" type="button"><i class="ic ic-monitor"></i>&nbsp;Open</button>
+      <button id="file-sheet-share" class="vbtn hidden" type="button"><i class="ic ic-send"></i>&nbsp;Share</button>
+      <button id="file-sheet-delete" class="vbtn del" type="button"><i class="ic ic-trash"></i>&nbsp;Delete</button>
     </div>
   </div>
 </div>

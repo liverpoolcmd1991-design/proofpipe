@@ -2,6 +2,50 @@
 // Keep this array ordered newest-first with `v<package.json version>` at index 0.
 const PP_RELEASES = [
   {
+    version: 'v1.29.0',
+    date: '2026-12',
+    headline: 'High-Speed Heavy File Transfers, End-to-End File UX & Refined Background Warp',
+    changes: [
+      {
+        scope: 'server',
+        title: 'Uncompressed 1 MB Streaming, Raw Binary & Parallel Resumable Chunked Uploads, Zero-Copy Hard-Link Inbox',
+        detail: 'Disabled gzip/brotli on /file/:id and /media/* streams for line-rate downloads with exact Content-Length, raised stream highWaterMark to 1 MB with active-read deletion protection, added zero-overhead raw binary uploads (POST /api/files/raw) and parallel resumable 8 MB chunked uploads (/api/files/chunked/*) with positional disk writes, switched same-filesystem inbox mirroring to zero-copy hard links with reflinks/copy fallback, expanded Web Share Target (/share) to accept any file type, added configurable Shared Files storage cap (GET/POST /api/files-cap), and tuned background warp to react faster and more subtly.',
+      },
+      {
+        scope: 'phone',
+        title: 'Resumable Heavy Transfer Cards, Screen Wake Lock, Smart IDB Cap & Expanded File Sheet',
+        detail: 'Upgraded phone file transfers to PPShared.uploadFileSmart (raw <= 16 MB, parallel 8 MB resumable chunks > 16 MB) with live speed/ETA/Cancel/Resume cards (#phone-file-transfers), Screen Wake Lock while uploading, a 50 MB IndexedDB auto-queue cap so huge files stay resumable in memory instead of exhausting mobile quota, semantic file-type badges, Shared Files subheading, and Share/Delete actions in the file sheet (proofpipe-v43).',
+      },
+      {
+        scope: 'extension',
+        title: 'Extension Files Tab, Quick File Send & Faster Subtle Warp',
+        detail: 'Added a dedicated Files tab in the Chromium extension popup with live search, semantic type badges, one-click download, LAN link copy, and delete controls, plus a Quick Send File picker backed by raw/chunked uploads and refined faster, subtler background and panel warping.',
+      },
+    ],
+  },
+  {
+    version: 'v1.28.0',
+    date: '2026-11',
+    headline: 'Full-Project Audit: Reliability, Path Safety, Gesture & Extension Fixes',
+    changes: [
+      {
+        scope: 'server',
+        title: 'Folder Path Hardening, Rotation Byte Accounting, Safe Streaming & Dead-Code Cleanup',
+        detail: 'Restricted inbox-dir and media-dir mutations to loopback PC clients, fixed Windows cross-drive and exact-directory nesting checks, enforced explicit absolute backup paths with env-passed PowerShell -LiteralPath, fixed sanitizeDisplayName long-extension capping, corrected rotateCapture byte decrements and concurrent conflict/temp cleanup, added X-Content-Type-Options: nosniff on media/file streams, hijacked SSE responses cleanly with CORS headers, guarded multipart upload parse errors, ensured inbox mkdir recovery, fixed regDefaultPath error settling, eliminated redundant media text trims, and cleaned up stale desktop version placeholders, hidden Apply buttons, and dead SSE/error handlers.',
+      },
+      {
+        scope: 'phone',
+        title: 'Swipe Flick Physics, Service Worker Cache Scoping & Over-Cap Upload Handling',
+        detail: 'Fixed inverted horizontal swipe-flick detection and zero-sample velocity return shape in phone-viewer.js, excluded /file/, /events, /share, and /qr.png from PWA CacheStorage (proofpipe-v42), stopped queuing 413 over-cap photos/files into IndexedDB, refreshed the offline file queue banner immediately, added cache-busted/connected guards on PC media thumbnail retries, deduplicated live SSE file inserts, and reset textRenderSignature on clear.',
+      },
+      {
+        scope: 'extension',
+        title: 'Popup Media Fallback Fix, Atomic Host Reset, Clean Context Menu Reload & Retry Timer Dedupe',
+        detail: 'Fixed popup.js mediaBlob SW fallback unwrapping ({ blob }), awaited storage updates before completing resetHost in background.js, cleared existing context menus before re-registering on reload, and deduplicated overlapping offscreen SSE reconnect timers.',
+      },
+    ],
+  },
+  {
     version: 'v1.27.0',
     date: '2026-11',
     headline: 'Liquid Glass Background & Panel Warp, Rim Refraction & Tactile Button Animations',

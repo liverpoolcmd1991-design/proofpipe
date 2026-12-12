@@ -14,12 +14,21 @@ export function registerCaptures(app, ctx) {
   const {
     settings, stmts, db, bytes, notify, csrfSafe, autoCaptureIds, paths, cleanup,
     photoBucket, uploadBodyLimit, storeCapturedParts, rotateCapture, getCapturesRev,
+    storeMultipartFilePart, maxFileBytes,
   } = ctx;
 
   app.post('/upload', { bodyLimit: uploadBodyLimit }, async (req, reply) => {
     if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
     if (!photoBucket.allow(req.ip)) return reply.code(429).send({ error: 'too many uploads, slow down' });
-    const part = await req.file();
+    let part;
+    try {
+      part = await req.file();
+    } catch (e) {
+      try { req.raw.resume(); } catch {}
+      if (e && /too large|limit|truncat/i.test(String((e && e.message) || e.code || e)))
+        return reply.code(413).send({ error: 'file too large' });
+      return reply.code(400).send({ error: 'no file' });
+    }
     if (!part) return reply.code(400).send({ error: 'no file' });
     const rawSource = part.fields?.source;
     const sourceVal = typeof rawSource === 'string' ? rawSource : rawSource?.value;
@@ -41,23 +50,34 @@ export function registerCaptures(app, ctx) {
     return reply.send({ id: first.id, file: first.file, ...(first.duplicate ? { duplicate: true } : {}) });
   });
 
-  app.post('/share', { bodyLimit: uploadBodyLimit }, async (req, reply) => {
+  const shareLimit = Math.max(uploadBodyLimit, (maxFileBytes || uploadBodyLimit) + 8 * 1024 * 1024);
+  app.post('/share', { bodyLimit: shareLimit }, async (req, reply) => {
     if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
     if (!photoBucket.allow(req.ip)) return reply.code(429).send({ error: 'too many uploads, slow down' });
     const fields = {};
-    const stored = [];
+    const storedCaptures = [];
+    const storedFiles = [];
     try {
-      for await (const part of req.parts()) {
+      for await (const part of req.parts({ limits: { fileSize: maxFileBytes || uploadBodyLimit } })) {
         if (part.filename) {
-          stored.push(...await storeCapturedParts([part], 'phone', settings.autoPaste));
+          const mime = String(part.mimetype || '');
+          const isPhoto = /^image\//i.test(mime) && !/svg/i.test(mime);
+          if (isPhoto || !storeMultipartFilePart) {
+            storedCaptures.push(...await storeCapturedParts([part], 'phone', settings.autoPaste));
+          } else {
+            storedFiles.push(await storeMultipartFilePart(part, 'phone'));
+          }
         } else {
           fields[part.fieldname] = String(part.value ?? '');
         }
       }
     } catch (e) {
       try { req.raw.resume(); } catch {}
-      for (const s of stored) {
+      for (const s of storedCaptures) {
         try { const cap = stmts.getCapture.get(s.id); if (cap) await cleanup.removeCaptureRow(cap); } catch {}
+      }
+      for (const f of storedFiles) {
+        try { const row = stmts.getFile.get(f.id); if (row && cleanup.removeFileRow) await cleanup.removeFileRow(row); } catch {}
       }
       console.error('share:', e?.message || e);
       return reply.code(303).redirect('/phone?shared=error');

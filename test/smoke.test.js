@@ -444,7 +444,13 @@ test('POST /api/captures/:id/rotate rotates image, bumps rev, and batch DELETE /
   assert.equal(rotBody.capture.id, a.id);
   assert.notEqual(rotBody.capture.file, a.file, 'rotated capture writes a fresh file name');
   assert.equal((await fetch(`${BASE}/api/captures/version`).then(r => r.json())).rev, vBefore.rev + 1);
-  assert.equal((await fetch(`${BASE}/media/${rotBody.capture.file}`)).status, 200);
+  const rotatedMedia = await fetch(`${BASE}/media/${rotBody.capture.file}`);
+  assert.equal(rotatedMedia.status, 200);
+  assert.equal(rotatedMedia.headers.get('x-content-type-options'), 'nosniff');
+  const listMid = await fetch(`${BASE}/api/captures`).then(r => r.json());
+  const statsMid = await fetch(`${BASE}/api/stats`).then(r => r.json());
+  const sumCapBytes = listMid.reduce((s, c) => s + (c.bytes || 0), 0);
+  assert.equal(statsMid.bytes, sumCapBytes, 'stats bytes stays exact after rotation');
 
   // Batch delete only capture a, keeping capture b
   const batchRes = await fetch(`${BASE}/api/captures`, {

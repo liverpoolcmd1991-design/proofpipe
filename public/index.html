@@ -22,6 +22,11 @@
         <span class="brand-name">ProofPipe</span>
       </span>
     </a>
+    <nav class="topbar-jump" aria-label="Jump to section">
+      <a href="#photos-section" class="jump-link">Photos</a>
+      <a href="#files-section" class="jump-link">Files</a>
+      <a href="#composer-section" class="jump-link">Messages</a>
+    </nav>
   </div>
 
   <!-- Live PC Upload / Transfer Progress Pill -->
@@ -33,7 +38,7 @@
 
   <div class="topbar-end">
     <button id="whats-new-btn" type="button" class="toolbtn glass-pill ver-trigger" title="Release notes and version history" aria-haspopup="dialog" aria-controls="whats-new-backdrop">
-      <span class="ver-chip" id="top-ver-chip">v1.25</span>
+      <span class="ver-chip" id="top-ver-chip">__PP_VERSION__</span>
     </button>
     <button id="top-settings-btn" type="button" class="toolbtn glass-pill" title="System Settings" aria-haspopup="dialog" aria-controls="settings-backdrop">
       <i class="ic ic-gear" aria-hidden="true"></i>
@@ -47,8 +52,8 @@
 <div id="drop-hint" class="drop-zone-overlay hidden" aria-hidden="true">
   <div class="drop-zone-card">
     <div class="drop-zone-icon"><i class="ic ic-upload"></i></div>
-    <div class="drop-zone-title">Drop anywhere to transfer</div>
-    <div class="muted">Images are added to Photos &amp; Captures · Other files go to Shared Files</div>
+    <div class="drop-zone-title" id="drop-hint-title">Drop anywhere to transfer</div>
+    <div class="muted" id="drop-hint-sub">Images are added to Photos &amp; Captures · Other files &amp; folders go to Shared Files</div>
   </div>
 </div>
 
@@ -104,15 +109,19 @@
         <div class="rail-card-head">
           <h3 class="eyebrow" id="cap-label">Local Storage</h3>
         </div>
+        <div class="rail-meter-label">Photos</div>
         <div class="meter" id="meter" role="progressbar" aria-label="Storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="meter-fill"></i></div>
         <div class="rail-sub" id="cap-text">0 B used</div>
+        <div class="rail-meter-label">Shared Files</div>
+        <div class="meter" id="files-meter" role="progressbar" aria-label="Shared files storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="files-meter-fill"></i></div>
+        <div class="rail-sub" id="files-cap-text">0 B used</div>
       </section>
     </aside>
 
     <!-- Main Workspace Column -->
     <div class="main-col">
       <!-- 1 · PHOTOS & CAPTURES LIBRARY -->
-      <section class="card workbench-card" aria-labelledby="captures-heading">
+      <section class="card workbench-card" id="photos-section" aria-labelledby="captures-heading">
         <div class="card-head">
           <div class="card-title-wrap">
             <div class="section-icon photos-icon" aria-hidden="true"><i class="ic ic-camera"></i></div>
@@ -180,7 +189,7 @@
       </section>
 
       <!-- 2 · SHARED FILES -->
-      <section class="card workbench-card" aria-labelledby="files-heading">
+      <section class="card workbench-card" id="files-section" aria-labelledby="files-heading">
         <div class="card-head">
           <div class="card-title-wrap">
             <div class="section-icon files-icon" aria-hidden="true"><i class="ic ic-file"></i></div>
@@ -189,13 +198,18 @@
                 <h2 id="files-heading">Shared Files</h2>
                 <span class="count-badge" id="files-count">0</span>
               </div>
-              <p class="card-subtitle">Documents, archives, and media piped directly over local Wi-Fi</p>
+              <p class="card-subtitle">High-speed direct LAN transfers · Drop any files or folders here untouched</p>
             </div>
           </div>
 
           <div class="card-actions">
+            <button id="files-select-all" type="button" class="btn hidden" title="Select or deselect all visible files">Select All</button>
             <button id="files-delete-selected" class="btn danger-outline hidden">Remove Selected (<span id="files-sel-count">0</span>)</button>
             <button id="clear-files" class="btn danger-outline hidden" title="Delete all transferred files">Clear Files</button>
+            <label class="btn" for="pc-folder-input" role="button" tabindex="0" title="Send all files inside a folder">
+              <i class="ic ic-upload"></i> Send Folder
+              <input type="file" id="pc-folder-input" webkitdirectory directory multiple class="sr-only">
+            </label>
             <label class="btn primary-tinted" for="pc-file-input" role="button" tabindex="0">
               <i class="ic ic-file"></i> Send File to Phone
               <input type="file" id="pc-file-input" multiple class="sr-only">
@@ -203,11 +217,48 @@
           </div>
         </div>
 
+        <div class="files-toolbar" id="files-toolbar">
+          <input type="search" id="files-search" class="pp-input files-search" placeholder="Search shared files…" aria-label="Search shared files">
+          <div class="files-toolbar-right">
+            <div class="origin-seg" id="file-dir-tabs" role="group" aria-label="Filter files by direction">
+              <button type="button" class="origin-btn active" data-dir="all" aria-pressed="true">All</button>
+              <button type="button" class="origin-btn" data-dir="phone" aria-pressed="false">From Phone</button>
+              <button type="button" class="origin-btn" data-dir="pc" aria-pressed="false">From PC</button>
+            </div>
+            <div class="glass-select" id="file-sort" data-value="new">
+              <button type="button" class="glass-select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort shared files">
+                <span class="glass-select-label">Newest First</span>
+                <i class="ic ic-chevron-down glass-select-caret" aria-hidden="true"></i>
+              </button>
+              <div class="glass-select-menu hidden" role="listbox" aria-label="Sort shared files">
+                <button type="button" class="glass-select-option active" role="option" data-value="new" aria-selected="true">
+                  <span>Newest First</span>
+                  <span class="glass-select-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="glass-select-option" role="option" data-value="size" aria-selected="false">
+                  <span>Largest Size</span>
+                  <span class="glass-select-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="glass-select-option" role="option" data-value="name" aria-selected="false">
+                  <span>Name A–Z</span>
+                  <span class="glass-select-check" aria-hidden="true">✓</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="file-transfers-active" class="file-transfers-active hidden" role="region" aria-label="Active file transfers" aria-live="polite"></div>
+
         <div id="file-list" class="file-list" role="region" aria-label="Transferred files"></div>
         <div id="files-empty" class="empty-panel compact">
           <div class="empty-glyph small" aria-hidden="true"><i class="ic ic-file"></i></div>
           <p class="empty-title">No Shared Files</p>
-          <p class="muted">Drop any document, ZIP, or video here to transfer it directly over LAN.</p>
+          <p class="muted">Drop any document, ZIP, video, or folder here to transfer it directly over LAN.</p>
+        </div>
+
+        <div id="files-more-wrap" class="more-wrap hidden">
+          <button id="files-load-more" type="button" class="btn">Show Older Files</button>
         </div>
       </section>
 
@@ -257,7 +308,7 @@
       <div>
         <div class="title-line">
           <h2 id="whats-new-dialog-title">What’s New in ProofPipe</h2>
-          <span class="ver-chip" id="wn-modal-ver">v1.25.0</span>
+          <span class="ver-chip" id="wn-modal-ver">__PP_VERSION__</span>
         </div>
         <p class="muted modal-sub" id="release-count">Chronological release notes across Server, Phone PWA, and Extension</p>
       </div>
@@ -386,7 +437,16 @@
           </div>
           <div class="setting-controls-inline">
             <input type="number" id="set-storage-cap" class="pp-input mono" min="50" max="1048576" step="50" value="500">
-            <button id="save-storage-cap" class="btn hidden" aria-hidden="true" tabindex="-1">Apply</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <label for="set-files-cap" class="setting-title">Shared Files Storage Ceiling (MB)</label>
+            <span class="muted">Maximum disk space for Shared Files before oldest files evict (100 – 1,048,576 MB).</span>
+          </div>
+          <div class="setting-controls-inline">
+            <input type="number" id="set-files-cap" class="pp-input mono" min="100" max="1048576" step="250" value="2000">
           </div>
         </div>
 
@@ -397,7 +457,6 @@
           </div>
           <div class="setting-controls-inline">
             <input type="number" id="set-retention" class="pp-input mono" min="0" max="3650" step="1" value="0">
-            <button id="save-retention" class="btn hidden" aria-hidden="true" tabindex="-1">Apply</button>
           </div>
         </div>
 
@@ -406,9 +465,33 @@
             <label for="set-media-dir" class="setting-title">Media Folder Location</label>
             <span class="muted">Live storage path for captures, shared files, and inbox on this PC.</span>
           </div>
-          <div class="setting-controls-inline">
+          <div class="setting-controls-inline setting-path-controls">
             <input type="text" id="set-media-dir" class="pp-input mono" placeholder="/path/to/data">
-            <button id="save-media-dir" class="btn">Relocate</button>
+            <button id="browse-media-dir" type="button" class="btn">Browse…</button>
+            <button id="save-media-dir" type="button" class="btn">Relocate</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <label for="set-inbox-dir" class="setting-title">Local Inbox Folder</label>
+            <span class="muted">Destination for mirrored phone files (uses instant hard links on the same drive).</span>
+          </div>
+          <div class="setting-controls-inline setting-path-controls">
+            <input type="text" id="set-inbox-dir" class="pp-input mono" placeholder="Default inbox folder">
+            <button id="browse-inbox-dir" type="button" class="btn">Browse…</button>
+            <button id="save-inbox-dir" type="button" class="btn">Apply</button>
+            <button id="reset-inbox-dir" type="button" class="btn">Reset</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Export Full Backup</span>
+            <span class="muted">Snapshot database, settings, captures, and shared files into a folder you choose.</span>
+          </div>
+          <div class="setting-controls-inline">
+            <button id="export-backup-btn" type="button" class="btn primary-tinted">Export Backup…</button>
           </div>
         </div>
       </div>

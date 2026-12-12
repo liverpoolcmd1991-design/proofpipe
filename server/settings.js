@@ -13,6 +13,8 @@ export function initSettings({
   ppVersion,
   maxPixels,
   getDefaultMaxStoreMB,
+  getDefaultMaxFilesMB = () => 2000,
+  getMaxFileBytes = () => 1024 * 1024 * 1024,
 }) {
   const settingsFile = path.join(dataDir, 'settings.json');
   const settings = {
@@ -24,6 +26,7 @@ export function initSettings({
     qualityReduce: false,
     qualityLevel: 80,
     storageCapMB: null,
+    filesCapMB: null,
     retentionDays: 0,
     inboxDir: null,
     browser: 'default',
@@ -42,6 +45,10 @@ export function initSettings({
     if (Number.isFinite(loaded?.storageCapMB)) {
       settings.storageCapMB = loaded.storageCapMB >= 50 && loaded.storageCapMB <= 1024 * 1024
         ? Math.round(loaded.storageCapMB) : null;
+    }
+    if (Number.isFinite(loaded?.filesCapMB)) {
+      settings.filesCapMB = loaded.filesCapMB >= 100 && loaded.filesCapMB <= 1024 * 1024
+        ? Math.round(loaded.filesCapMB) : null;
     }
     if (Number.isFinite(loaded?.retentionDays)) {
       settings.retentionDays = Math.min(3650, Math.max(0, Math.round(loaded.retentionDays)));
@@ -70,6 +77,8 @@ export function initSettings({
 
   function settingsBundle() {
     const defaultCapMB = getDefaultMaxStoreMB();
+    const defaultFilesMB = getDefaultMaxFilesMB();
+    const filesCapMb = settings.filesCapMB || defaultFilesMB;
     return {
       version: ppVersion,
       autoPaste: { auto: settings.autoPaste },
@@ -77,6 +86,8 @@ export function initSettings({
       filesInbox: { on: settings.filesToInbox },
       quality: { on: settings.qualityReduce, level: settings.qualityLevel, maxPixels },
       storageCap: { capMb: settings.storageCapMB || defaultCapMB, custom: settings.storageCapMB != null },
+      filesCap: { capMb: filesCapMb, capBytes: filesCapMb * 1024 * 1024, custom: settings.filesCapMB != null },
+      maxFileBytes: getMaxFileBytes(),
       retention: { days: settings.retentionDays },
       inboxDir: { path: settings.inboxDir, def: currentMediaBase().inbox },
       mediaDir: { path: currentMediaBase().base, def: dataDir },
@@ -121,7 +132,12 @@ export function initSettings({
         count: stmts.countCaptures.get().c,
         bytes: bytes.total,
         cap: (settings.storageCapMB || getDefaultMaxStoreMB()) * 1024 * 1024,
-        files: { count: stmts.countFiles.get().c, bytes: bytes.files },
+        files: {
+          count: stmts.countFiles.get().c,
+          bytes: bytes.files,
+          cap: (settings.filesCapMB || getDefaultMaxFilesMB()) * 1024 * 1024,
+          maxFileBytes: getMaxFileBytes(),
+        },
         mediaDir: currentMediaBase().base,
         phoneLastSeen: latest?.lastSeen ?? 0,
         phoneOnline: !isPhoneSseClosed() && !!latest && Date.now() - latest.lastSeen < phoneOnlineMs,

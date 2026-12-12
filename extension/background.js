@@ -183,8 +183,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         forceFullScan = true;
         // re-read the override: the popup may have changed or cleared it
         // since this SW instance woke up
-        try { chrome.storage?.local?.get('pp_port').then(({ pp_port } = {}) => { manualPort = PPDiscovery.parsePort(pp_port); }).catch(() => {}); } catch {}
-        try { chrome.storage?.local?.remove('pp_host').catch(() => {}); } catch {}
+        try {
+          const { pp_port } = (await chrome.storage?.local?.get('pp_port')) || {};
+          manualPort = PPDiscovery.parsePort(pp_port);
+        } catch {}
+        try { await chrome.storage?.local?.remove('pp_host'); } catch {}
         return sendResponse({ ok: true });
       }
       if (msg.type === 'getHost') return sendResponse({ host: goodHost });
@@ -254,6 +257,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!Number.isInteger(id) || id <= 0) return sendResponse({ error: 'invalid text id' });
         return sendResponse(await (await serverFetch(`/api/text/${id}`, { method: 'DELETE' })).json());
       }
+      if (msg.type === 'files') {
+        const limit = Math.min(100, Math.max(1, Number(msg.limit) || 50));
+        return sendResponse(await fetchJSON(`/api/files?limit=${limit}`));
+      }
+      if (msg.type === 'deleteFile') {
+        const id = Number(msg.id);
+        if (!Number.isInteger(id) || id <= 0) return sendResponse({ error: 'invalid file id' });
+        return sendResponse(await (await serverFetch(`/api/files/${id}`, { method: 'DELETE' })).json());
+      }
+      if (msg.type === 'lan') {
+        return sendResponse(await fetchJSON('/api/lan'));
+      }
       if (msg.type === 'openWorkbench') {
         const raw = typeof msg.url === 'string' && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(msg.url) ? msg.url : null;
         const host = raw || goodHost || (await ensureHost().catch(() => null)) || `http://127.0.0.1:${DEFAULT_PORT}`;
@@ -271,10 +286,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // ---------- send selected text to the phone ----------
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'pp-send-text',
-    title: 'Send to phone via ProofPipe',
-    contexts: ['selection'],
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'pp-send-text',
+      title: 'Send to phone via ProofPipe',
+      contexts: ['selection'],
+    });
   });
 });
 

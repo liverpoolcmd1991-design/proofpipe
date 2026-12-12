@@ -13,7 +13,7 @@ import { createSseHub } from './server/sse.js';
 import { createTokenBucket } from './server/ratelimit.js';
 import { createLockManager } from './server/lockfile.js';
 import { initSettings } from './server/settings.js';
-import { registerCleanup } from './server/cleanup.js';
+import { registerCleanup, beginFileRead, endFileRead } from './server/cleanup.js';
 import { registerMediaDir } from './server/mediadir.js';
 import { registerBackup } from './server/backup.js';
 import { createStore, MAX_PIXELS } from './server/store.js';
@@ -234,12 +234,19 @@ const app = Fastify({
 });
 app.server.keepAliveTimeout = 65_000;
 app.server.headersTimeout = 66_000;
+// Disable Node's default 5-minute requestTimeout so multi-hundred-MB transfers on slower Wi-Fi never drop.
+app.server.requestTimeout = 0;
+
+// Stream raw binary bodies directly without buffering into RAM (used by /api/files/raw and chunked PUTs).
+app.addContentTypeParser('application/octet-stream', (_req, payload, done) => {
+  done(null, payload);
+});
 
 app.addHook('onRequest', async (req, reply) => {
   reply.header('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') {
     reply
-      .header('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS')
+      .header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
       .header('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || '*')
       .header('Access-Control-Max-Age', '86400');
     if (req.headers['access-control-request-private-network'] === 'true')
@@ -285,7 +292,11 @@ app.addHook('onResponse', async (req, reply) => {
   const url = (req.raw.url || '').split('?')[0];
   if (VERBOSE_LOG) {
     console.log(`${req.method} ${url} ${reply.statusCode}`);
-  } else if (url === '/upload' || url === '/share' || url === '/api/files' || req.method === 'DELETE') {
+  } else if (
+    url === '/upload' || url === '/share' || url === '/api/files' || url === '/api/files/raw'
+    || (url.startsWith('/api/files/chunked/') && url.endsWith('/complete'))
+    || req.method === 'DELETE'
+  ) {
     console.log(`${req.method} ${url} ${reply.statusCode}`);
   }
 });
@@ -368,7 +379,24 @@ app.get('/', async (_req, reply) => {
   return reply.type('text/html').send(indexStamped.html);
 });
 
-async function streamFile(req, reply, absPath, { contentType, disposition = null, immutable = true, stat = null } = {}) {
+const READ_STREAM_HWM = 1024 * 1024;
+function openTrackedReadStream(reply, absPath, opts, trackRead) {
+  if (!trackRead) return fs.createReadStream(absPath, opts);
+  beginFileRead(absPath);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    endFileRead(absPath);
+  };
+  const rs = fs.createReadStream(absPath, opts);
+  rs.once('close', release);
+  rs.once('error', release);
+  reply.raw.once('close', release);
+  return rs;
+}
+
+async function streamFile(req, reply, absPath, { contentType, disposition = null, immutable = true, stat = null, trackRead = false } = {}) {
   let st = stat;
   if (!st) {
     try { st = await fsp.stat(absPath); } catch { return reply.code(404).send(); }
@@ -377,17 +405,18 @@ async function streamFile(req, reply, absPath, { contentType, disposition = null
   const total = st.size;
   if (immutable) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
   reply.header('Accept-Ranges', 'bytes');
+  reply.header('X-Content-Type-Options', 'nosniff');
   if (contentType) reply.header('Content-Type', contentType);
   if (disposition) reply.header('Content-Disposition', disposition);
   const range = String(req.headers.range || '');
   if (!range) {
     reply.header('Content-Length', total);
-    return reply.send(fs.createReadStream(absPath, { highWaterMark: 256 * 1024 }));
+    return reply.send(openTrackedReadStream(reply, absPath, { highWaterMark: READ_STREAM_HWM }, trackRead));
   }
   const rangeHeader = range.trim();
   if (rangeHeader.includes(',')) {
     reply.header('Content-Length', total);
-    return reply.send(fs.createReadStream(absPath, { highWaterMark: 256 * 1024 }));
+    return reply.send(openTrackedReadStream(reply, absPath, { highWaterMark: READ_STREAM_HWM }, trackRead));
   }
   const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
   const bad = () => { reply.header('Content-Range', `bytes */${total}`); return reply.code(416).send(); };
@@ -407,10 +436,10 @@ async function streamFile(req, reply, absPath, { contentType, disposition = null
   reply.code(206);
   reply.header('Content-Range', `bytes ${start}-${end}/${total}`);
   reply.header('Content-Length', end - start + 1);
-  return reply.send(fs.createReadStream(absPath, { start, end, highWaterMark: 256 * 1024 }));
+  return reply.send(openTrackedReadStream(reply, absPath, { start, end, highWaterMark: READ_STREAM_HWM }, trackRead));
 }
 
-app.get('/media/*', async (req, reply) => {
+app.get('/media/*', { compress: false }, async (req, reply) => {
   const name = req.params['*'] || '';
   if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..') || name.startsWith('.')) return reply.code(404).send();
   const fp = path.resolve(CAPTURES, name);
@@ -458,6 +487,8 @@ setInterval(() => {
 setInterval(() => { runRetentionSweep().catch(() => {}); }, 60 * 60 * 1000).unref();
 
 let defaultMaxStoreMB = 2048;
+let defaultMaxFilesMB = 2000;
+let maxFileBytes = 1024 * 1024 * 1024;
 const {
   settings, settingsFile, saveSettings, registerRoutes: registerSettingsRoutes,
 } = initSettings({
@@ -469,6 +500,8 @@ const {
   ppVersion: PP_VERSION,
   maxPixels: MAX_PIXELS,
   getDefaultMaxStoreMB: () => defaultMaxStoreMB,
+  getDefaultMaxFilesMB: () => defaultMaxFilesMB,
+  getMaxFileBytes: () => maxFileBytes,
 });
 
 const autoCaptureIds = new Set();
@@ -477,6 +510,7 @@ const cleanup = registerCleanup(app, {
 });
 const { runRetentionSweep, runAutoCleanup, runFileCleanup, removeCaptureRow, removeFileRow } = cleanup;
 defaultMaxStoreMB = cleanup.defaultMaxStoreMB;
+defaultMaxFilesMB = cleanup.defaultMaxFilesMB;
 
 registerMediaDir(app, { settings, saveSettings, csrfSafe, DATA, adoptMediaDir, currentMediaBase });
 registerBackup(app, { csrfSafe, DATA, SETTINGS_FILE: settingsFile, currentMediaBase, db });
@@ -489,15 +523,18 @@ const store = createStore({
 });
 const { bootSweep, storeCapturedParts, thumbFor, rotateCapture, getCapturesRev } = store;
 
-registerCaptures(app, {
-  settings, stmts, db, bytes, notify, csrfSafe, autoCaptureIds, paths: currentMediaBase,
-  cleanup: { removeCaptureRow },
-  photoBucket, uploadBodyLimit: UPLOAD_BODY_LIMIT, storeCapturedParts, rotateCapture, getCapturesRev,
-});
-
-registerFiles(app, {
+const filesApi = registerFiles(app, {
   settings, stmts, db, bytes, notify, csrfSafe, fileBucket, paths: currentMediaBase,
   cleanup: { runFileCleanup, removeFileRow }, streamFile,
+});
+maxFileBytes = filesApi.MAX_FILE_BYTES;
+
+registerCaptures(app, {
+  settings, stmts, db, bytes, notify, csrfSafe, autoCaptureIds, paths: currentMediaBase,
+  cleanup: { removeCaptureRow, removeFileRow },
+  photoBucket, uploadBodyLimit: UPLOAD_BODY_LIMIT, storeCapturedParts, rotateCapture, getCapturesRev,
+  storeMultipartFilePart: filesApi.storeMultipartFilePart,
+  maxFileBytes,
 });
 
 registerText(app, { stmts, notify, csrfSafe });
@@ -547,6 +584,7 @@ process.on('exit', releaseLock);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => {
   console.log('\nShutting down...');
   releaseLock();
+  filesApi.cleanupPendingChunks();
   sseHub.destroyAll();
   const hardExit = setTimeout(() => process.exit(0), 1500);
   (async () => {

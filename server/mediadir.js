@@ -15,10 +15,20 @@ import { mediaDirs } from './util.js';
 export function registerMediaDir(app, ctx) {
   const { settings, saveSettings, csrfSafe, DATA, adoptMediaDir, currentMediaBase } = ctx;
 
+  const isLoopback = req => {
+    const ip = String(req.ip || '').replace(/^::ffff:/, '');
+    return ip === '127.0.0.1' || ip === '::1';
+  };
+  const isSameOrInside = (parent, child) => {
+    const rel = path.relative(parent, child);
+    return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+  };
+
   // ---------- inbox folder choice (where phone files auto-save; null = default) ----------
   app.get('/api/inbox-dir', () => ({ path: settings.inboxDir, def: currentMediaBase().inbox }));
   app.post('/api/inbox-dir', async (req, reply) => {
     if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
+    if (!isLoopback(req)) return reply.code(403).send({ error: 'available from this PC only' });
     const b = req.body || {};
     if (b.path === null) { // reset → back to the default data/inbox
       settings.inboxDir = null;
@@ -32,8 +42,7 @@ export function registerMediaDir(app, ctx) {
     // live media names — refuse (a fresh subfolder is fine)
     const cur = currentMediaBase();
     for (const c of [cur.captures, cur.files]) {
-      const rel = path.relative(c, base);
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return reply.code(400).send({ error: 'cannot be inside the captures or files folder' });
+      if (isSameOrInside(c, base)) return reply.code(400).send({ error: 'cannot be inside the captures or files folder' });
     }
     try {
       await fsp.mkdir(base, { recursive: true });
@@ -69,6 +78,7 @@ export function registerMediaDir(app, ctx) {
   let relocationRunning = false;
   app.post('/api/media-dir', async (req, reply) => {
     if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
+    if (!isLoopback(req)) return reply.code(403).send({ error: 'available from this PC only' });
     if (relocationRunning) return reply.code(409).send({ error: 'relocation already in progress' });
     const raw = String((req.body || {}).path || '').trim();
     if (!raw || !path.isAbsolute(raw)) return reply.code(400).send({ error: 'an absolute folder path is required' });
@@ -80,7 +90,7 @@ export function registerMediaDir(app, ctx) {
     const nxt = Object.values(mediaDirs(base));
     const dirs = [cur.captures, cur.files, cur.inbox];
     for (const n of nxt) for (const c of dirs) {
-      if (!path.relative(c, n).startsWith('..') || !path.relative(n, c).startsWith('..'))
+      if (isSameOrInside(c, n) || isSameOrInside(n, c))
         return reply.code(400).send({ error: 'folders cannot be nested inside each other' });
     }
     relocationRunning = true;
@@ -144,8 +154,7 @@ export function registerMediaDir(app, ctx) {
   let pickRunning = false;
   app.post('/api/pick-folder', async (req, reply) => {
     if (!csrfSafe(req)) return reply.code(403).send({ error: 'cross-site request blocked' });
-    const ip = String(req.ip || '').replace(/^::ffff:/, '');
-    if (ip !== '127.0.0.1' && ip !== '::1') return reply.code(403).send({ error: 'available from this PC only' });
+    if (!isLoopback(req)) return reply.code(403).send({ error: 'available from this PC only' });
     if (process.platform !== 'win32') return reply.code(400).send({ error: 'Windows only' });
     if (pickRunning) return reply.code(409).send({ error: 'a picker is already open on the PC' });
     pickRunning = true;

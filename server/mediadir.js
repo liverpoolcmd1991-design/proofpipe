@@ -175,6 +175,4 @@ export function registerMediaDir(app, ctx) {
     if (!picked) return { cancelled: true }; // closed the dialog without choosing
     return { path: picked };
   });
-
-  return {};
 }

@@ -14,7 +14,7 @@ Node.js initializes the libuv threadpool on the first async I/O or native addon 
 Moving files or relocating the media directory across different drives or mount points throws `EXDEV`. Always fall back to copy + `fsync` + unlink when `renameSync` fails with `EXDEV`.
 
 ### 1.4 SQLite WAL checkpoints and hot backups
-Never copy `proofpipe.db` while uncommitted frames remain in `proofpipe.db-wal`. `server/backup.js` acquires a write lock (`BEGIN IMMEDIATE`) and runs `PRAGMA wal_checkpoint(TRUNCATE)` so the main database file is self-contained before archiving.
+Never copy `proofpipe.db` while uncommitted frames remain in `proofpipe.db-wal`. `server/backup.js` runs `PRAGMA wal_checkpoint(TRUNCATE)` immediately before acquiring a write lock (`BEGIN IMMEDIATE`) to copy the database files so the main database file is self-contained without triggering `SQLITE_LOCKED` from checkpointing inside a transaction.
 
 ### 1.5 Idempotent capture deduplication
 When a phone retries an upload after a dropped connection, it sends the same client-generated `dedupe_key` (`key` field). `server/store.js` enforces a unique index (`idx_captures_dedupe`) and returns the existing row with `duplicate: true` on `SQLITE_CONSTRAINT_UNIQUE`, preventing duplicate captures and repeated extension auto-pastes.
@@ -37,4 +37,4 @@ Several web targets reject `image/webp` or `image/jpeg` blobs in synthetic paste
 ## 3. Testing & CI
 
 ### 3.1 Port range isolation across concurrent test files
-`node --test` runs test files in parallel processes. Every test suite that spawns `server.js` must allocate ports through `nextPort()` in `test/port-ranges.js` (which hashes the test filename into a disjoint port block) so parallel suites never collide on `EADDRINUSE`.
+`node --test` runs test files in parallel processes. Every test suite that spawns `server.js` must allocate ports through `pickPort()` in `test/port-ranges.js` (which assigns each suite a disjoint port block) so parallel suites never collide on `EADDRINUSE`.

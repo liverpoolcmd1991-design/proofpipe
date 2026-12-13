@@ -153,7 +153,7 @@ const PPDiscovery = (() => {
   }
 
   return {
-    DEFAULT_PORT, SCAN_RANGE, EXTRA_PORTS, HOST_TPLS, LOOPBACK_RE,
+    DEFAULT_PORT, HOST_TPLS,
     parsePort, candidatePorts, candidateHosts, primaryHost, probeHosts,
     originList, fetchFirst, dataUrlToUploadForm, parseUtcDate,
   };

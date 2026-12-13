@@ -306,9 +306,7 @@ export function registerCleanup(app, ctx) {
     runFileCleanup,
     removeCaptureRow,
     removeFileRow,
-    maxStoreBytes,
     defaultMaxStoreMB: DEFAULT_MAX_STORE_MB,
-    maxFilesStoreBytes,
     defaultMaxFilesMB: DEFAULT_MAX_FILES_MB,
   };
 }

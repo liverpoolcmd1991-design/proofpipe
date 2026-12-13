@@ -168,7 +168,7 @@ function prefetchBlob(capture) {
     // A FAILED fetch must drop its entry too: a burst of captures while the
     // server is down (or the pinned origin went stale) would otherwise
     // accumulate one dead promise per capture that nothing ever removed.
-    setTimeout(() => prefetch.delete(file), 30_000).unref?.();
+    setTimeout(() => prefetch.delete(file), 30_000);
   });
 }
 

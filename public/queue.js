@@ -92,6 +92,6 @@ const PPQueue = (() => {
     return { send, keep };
   }
 
-  return { backoffMs, POISON_TRIES, decide, onFailure, TEXT_CAP, TEXT_CAP_REDUCED, trimTexts, trimTextsFallback, planFlush, unpoison };
+  return { backoffMs, POISON_TRIES, decide, onFailure, trimTexts, trimTextsFallback, planFlush, unpoison };
 })();
 if (typeof self !== 'undefined') self.PPQueue = PPQueue;

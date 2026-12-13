@@ -522,14 +522,10 @@ export function createStore(ctx) {
   }
 
   return {
-    probeImage,
-    makeThumb,
     thumbFor,
     bootSweep,
     storeCapturedParts,
     rotateCapture,
     getCapturesRev: () => capturesRev,
-    EXT,
-    MAX_PIXELS,
   };
 }

@@ -1,5 +1,0 @@
-{
-  "name": "ProofPipe",
-  "description": "Two-way phone-to-PC photo, file, and text handoff — with Mobile PWA, Chrome extension, and background tray daemon.",
-  "requestFramePermissions": []
-}

@@ -14,7 +14,7 @@ export function randomToken(byteLen = 4) {
   return randomBytes(byteLen).toString('hex');
 }
 
-// the four movables — helper for the media dirs under a base. The DB always
+// the three movables — helper for the media dirs under a base. The DB always
 // stays in DATA; only these three dirs move on relocation, so relocation never
 // touches the database handle.
 export function mediaDirs(base) {

@@ -235,5 +235,5 @@ export function initSettings({
     app.get('/api/version', () => ({ version: ppVersion }));
   }
 
-  return { settings, settingsFile, settingsBundle, saveSettings, registerRoutes };
+  return { settings, settingsFile, saveSettings, registerRoutes };
 }

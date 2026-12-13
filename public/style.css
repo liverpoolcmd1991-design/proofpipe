@@ -2417,7 +2417,6 @@ input[type="range"]::-moz-range-thumb {
 .glass-select-option,
 .text-dialog-row,
 .release-card,
-.drop-zone,
 .filter-btn,
 .workbench-card,
 .rail-card {
@@ -2433,7 +2432,6 @@ input[type="range"]::-moz-range-thumb {
 .glass-select-trigger,
 .glass-select-option,
 .text-dialog-row,
-.drop-zone,
 .filter-btn {
   overflow: hidden;
 }
@@ -2447,7 +2445,6 @@ input[type="range"]::-moz-range-thumb {
 .glass-select-trigger::after,
 .glass-select-option::after,
 .text-dialog-row::after,
-.drop-zone::after,
 .filter-btn::after,
 .workbench-card::before,
 .rail-card::before {
@@ -2642,12 +2639,6 @@ input[type="range"]::-moz-range-thumb {
 @keyframes ppRotate90 {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(90deg); }
-}
-
-.drop-zone:hover .drop-icon-sm,
-.drop-zone.drag-active .drop-icon-sm {
-  transform: translateY(-2px) scale(1.08);
-  transition: transform 0.24s var(--spring);
 }
 
 .is-copied {

@@ -158,8 +158,12 @@ async function resolveLanOrigin() {
   try {
     const hit = await PPDiscovery.fetchFirst(await candidateBases(), '/api/lan', undefined, JSON_TIMEOUT_MS);
     const data = hit ? await hit.response.json() : await bg({ type: 'lan' });
-    if (data && data.url) {
-      cachedLanOrigin = new URL(data.url).origin;
+    const ips = Array.isArray(data?.ips) ? data.ips : [];
+    const bestIp = ips.find(ip => ip && !ip.startsWith('169.254.') && !ip.startsWith('127.'));
+    if (bestIp) {
+      const scheme = data.scheme === 'https' ? 'https' : 'http';
+      const port = Number(data.port) || PPDiscovery.DEFAULT_PORT;
+      cachedLanOrigin = `${scheme}://${bestIp}:${port}`;
       return cachedLanOrigin;
     }
   } catch {}

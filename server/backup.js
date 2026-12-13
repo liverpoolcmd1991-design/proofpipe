@@ -39,10 +39,11 @@ export function registerBackup(app, ctx) {
     const stage = path.join(dir, `.pp-stage-${stamp}`);
     try {
       await fsp.mkdir(stage, { recursive: true });
-      // Checkpoint the WAL and copy DB files inside one immediate transaction
-      // so concurrent writes cannot interleave between checkpoint and copy.
+      // Checkpoint the WAL synchronously before opening an immediate transaction
+      // (SQLite rejects wal_checkpoint inside BEGIN IMMEDIATE on node:sqlite);
+      // synchronous JS execution ensures no writes interleave between them.
+      ctx.db.pragma('wal_checkpoint(TRUNCATE)');
       ctx.db.transaction(() => {
-        ctx.db.pragma('wal_checkpoint(TRUNCATE)');
         try { fs.copyFileSync(path.join(DATA, 'proofpipe.db'), path.join(stage, 'proofpipe.db')); }
         catch (e) { throw new Error('db copy failed: ' + (e?.message || e)); }
         try { fs.copyFileSync(path.join(DATA, 'proofpipe.db-wal'), path.join(stage, 'proofpipe.db-wal')); } catch {}
@@ -88,6 +89,4 @@ export function registerBackup(app, ctx) {
       backupRunning = false;
     }
   });
-
-  return {};
 }

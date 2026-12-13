@@ -2944,8 +2944,8 @@ function initLiquidPointerAndRipples() {
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const finePointer = window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
-  const RIPPLE_SEL = '.btn, .toolbtn, .origin-btn, .pair-url-btn, .cap-thumb-wrap, .file-row, .text-pill-wrap, .glass-select-trigger, .glass-select-option, .text-dialog-row, .drop-zone, .filter-btn';
-  const SURFACE_SEL = '.btn, .toolbtn, .origin-btn, .pair-url-btn, .text-pill-wrap, .file-row, .cap-tile, .glass-select-trigger, .glass-select-option, .text-dialog-row, .release-card, .drop-zone, .filter-btn';
+  const RIPPLE_SEL = '.btn, .toolbtn, .origin-btn, .pair-url-btn, .cap-thumb-wrap, .file-row, .text-pill-wrap, .glass-select-trigger, .glass-select-option, .text-dialog-row, .filter-btn';
+  const SURFACE_SEL = '.btn, .toolbtn, .origin-btn, .pair-url-btn, .text-pill-wrap, .file-row, .cap-tile, .glass-select-trigger, .glass-select-option, .text-dialog-row, .release-card, .filter-btn';
 
   if (!reducedMotion) {
     document.addEventListener('pointerdown', e => {

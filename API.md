@@ -11,10 +11,10 @@ HTTP and Server-Sent Events (SSE) contract between ProofPipe clients (Phone PWA,
 ## HTML Shells
 
 ### `GET /`
-Serves `public/index.html` (the ProofPipe desktop workbench, including the built-in System Settings modal sheet) with `__PP_VERSION__`, `__ASSET_STYLE__`, and `__ASSET_APP__` stamped at request time.
+Serves `public/index.html` (the ProofPipe desktop workbench, including the built-in System Settings modal sheet) with `__PP_VERSION__`, `__ASSET_STYLE__`, `__ASSET_SHARED__`, `__ASSET_RELEASES__`, and `__ASSET_APP__` stamped at request time.
 
 ### `GET /phone`
-Serves `public/phone.html` (the mobile capture PWA shell) with `__PP_VERSION__`, `__ASSET_PHONE_STYLE__`, and `__ASSET_PHONE__` stamped and `Cache-Control: no-store`.
+Serves `public/phone.html` (the mobile capture PWA shell) with versioned `?v=<hash>` query stamps on `/phone.css`, `/shared.js`, `/phone-viewer.js`, `/phone-files.js`, and `/phone.js`, plus `Cache-Control: no-store`.
 
 ---
 
@@ -62,10 +62,10 @@ Upload a file (`multipart/form-data`, up to `MAX_FILE_BYTES`). Place `dir` (`'ph
 Zero-overhead raw binary upload (`Content-Type: application/octet-stream`, up to `MAX_FILE_BYTES`). Supply metadata via `X-File-Name` (URI-encoded), optional `X-File-Mime`, and `X-File-Dir` (`'phone'` | `'pc'`). Returns the stored file record.
 
 ### `POST /api/files/chunked/init`
-Initializes a parallel resumable chunked upload session (`{ "name": string, "size": number, "mime"?: string, "dir"?: "phone"|"pc", "chunkSize"?: number }`). Pre-allocates the staging file on disk and returns `{ "id": "<24-hex>", "chunkSize": 8388608, "totalChunks": n }`.
+Initializes a parallel resumable chunked upload session (`{ "name": string, "size": number, "mime"?: string, "dir"?: "phone"|"pc", "chunkSize"?: number }`). Pre-allocates the staging file on disk and returns `{ "id": "<24-hex>", "uploadId": "<24-hex>", "chunkSize": 8388608, "totalChunks": n, "received": [] }`.
 
 ### `PUT /api/files/chunked/:id/:index`
-Streams a single binary chunk (`Content-Type: application/octet-stream`) directly to its exact byte offset (`index * chunkSize`) in the staging file. Safe to send in parallel or out of order, and idempotent for retries. Returns `{ "ok": true, "index": n, "received": count, "totalChunks": total }`.
+Streams a single binary chunk (`Content-Type: application/octet-stream`) directly to its exact byte offset (`index * chunkSize`) in the staging file. Safe to send in parallel or out of order, and idempotent for retries. Returns `{ "ok": true, "index": n, "receivedCount": count, "totalChunks": total }`.
 
 ### `POST /api/files/chunked/:id/complete`
 Verifies every chunk has landed, atomically promotes the staging file into `files/`, inserts the SQLite row, hard-links (or clones) phone uploads to the inbox when enabled, and broadcasts `file` over SSE. Returns the stored file record.
@@ -112,7 +112,7 @@ Delete a single text row by ID. Returns `{ "ok": true, "removed": 1 }`.
 Returns LAN IPv4 addresses, port, and scheme (`{ "ips": [...], "port": 8787, "scheme": "http" }`). When called with `device=phone`, records a phone presence heartbeat and outbox count.
 
 ### `GET /api/stats`
-Returns server version, capture count and byte usage, capture storage cap, file count/bytes/`cap`/`maxFileBytes`, active media directory, phone presence status, and the 3 most recent arrivals.
+Returns server version, capture count and byte usage, capture storage cap, file count/bytes/`cap`/`maxFileBytes`, active media directory, and phone presence status (pass `?include=recent` to also return the 3 most recent arrivals).
 
 ### `GET /api/version`
 Returns `{ "version": "v1.30.0" }`.
@@ -193,7 +193,7 @@ Selects the target browser ID (`"default"` or a detected browser ID) for auto-pa
 Loopback-only Windows helper that opens a native folder picker dialog and returns `{ "path": "..." }` or `{ "cancelled": true }`.
 
 ### `POST /api/backup`
-Loopback-only Windows helper that checkpoints SQLite inside a write transaction and creates a timestamped backup archive in the specified `{ "dir": "..." }`.
+Loopback-only Windows helper that checkpoints the SQLite WAL, copies the database under an immediate write transaction, and creates a timestamped backup archive in the specified `{ "dir": "..." }`.
 
 ### `GET /qr.png?ip=<lan-ip>`
 Generates a PNG QR code encoding `SCHEME://<ip>:<port>/phone` (`Cache-Control: no-store`).

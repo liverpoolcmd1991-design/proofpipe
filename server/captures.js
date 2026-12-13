@@ -190,6 +190,4 @@ export function registerCaptures(app, ctx) {
     if (!ok) return reply.code(500).send({ error: 'deleted from database but file removal failed' });
     return { ok: true };
   });
-
-  return {};
 }

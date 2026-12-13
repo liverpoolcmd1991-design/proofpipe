@@ -1,7 +1,7 @@
 {
   "name": "proofpipe",
   "version": "1.30.0",
-  "description": "Phone photo (and text) to PC, one tap — for pasting into AI chats",
+  "description": "Two-way phone-to-PC photo, file, and text handoff with Mobile PWA, Chromium extension, and Windows tray daemon",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -11,7 +11,6 @@
   "scripts": {
     "start": "node --require ./scripts/threadpool.cjs server.js",
     "daemon": "node scripts/daemon.js",
-    "build": "eslint .",
     "icons": "node scripts/gen-icons.js",
     "gen-cert": "node scripts/gen-cert.js",
     "lint": "eslint .",

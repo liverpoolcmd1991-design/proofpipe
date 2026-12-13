@@ -1,12 +1,20 @@
-# Normalize line endings: this repo is LF even on Windows (which tends to
-# default core.autocrlf to true and produces CRLF churn otherwise).
+# Normalize line endings across platforms
 * text=auto
+.gitattributes text eol=lf
+.gitignore text eol=lf
 *.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
 *.json text eol=lf
 *.html text eol=lf
 *.css text eol=lf
+*.svg text eol=lf
 *.md text eol=lf
+*.yml text eol=lf
 *.webmanifest text eol=lf
+*.cs text eol=lf
+*.ps1 text eol=lf
+*.vbs text eol=lf
 *.bat text eol=crlf
 *.png binary
 *.jpg binary

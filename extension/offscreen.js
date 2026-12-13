@@ -162,8 +162,6 @@ async function connect() {
 // (and auto-pasted) TWICE. Now: enqueue on failure, drain strictly in order,
 // dequeuing only after a confirmed send.
 let draining = false; // single-flight: one drain at a time, events stay ordered
-// `fromQueue`: the item is ALREADY in pendingRelay — a failed send must not
-// push it again (that duplicated + reordered the queue on every failed drain)
 async function sendToWorker(data) {
   try {
     await chrome.runtime.sendMessage({

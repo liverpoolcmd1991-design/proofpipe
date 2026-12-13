@@ -7,7 +7,6 @@ This file supplements the project documentation for coding agents working in the
 Prefer **ripgrep (`rg`)** when installed on the host system, or scoped `grep -rnE` excluding `node_modules` and `data`.
 
 - Respect `.gitignore` by default and skip generated/runtime directories (`data/`, `node_modules/`).
-- For structural questions across services, consult `.agents/skills/codebase-memory/SKILL.md` when available.
 
 ## Repository Map & Workflow
 

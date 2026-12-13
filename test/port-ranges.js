@@ -41,10 +41,3 @@ export function pickPort(suite) {
   }
   return lo + start;
 }
-
-// "lo-hi" label for docs/comments.
-export function portRangeLabel(suite) {
-  const range = PORT_RANGES[suite];
-  if (!range) throw new Error(`unknown test suite port range: ${suite}`);
-  return `${range[0]}-${range[1]}`;
-}

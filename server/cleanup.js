@@ -161,7 +161,7 @@ export function registerCleanup(app, ctx) {
         await Promise.all(old.slice(i, i + CHUNK).map(cap => removeCaptureRow(cap, { silent: true })));
       }
       if (old.length) {
-        notify('deleted'); // payload-less: clients refresh once (see CONVENTIONS)
+        notify('deleted'); // payload-less: clients refresh once
         logEvent('cleanup-local', { dropped: old.length, kind: 'retention', days: settings.retentionDays });
       }
       return old.length;

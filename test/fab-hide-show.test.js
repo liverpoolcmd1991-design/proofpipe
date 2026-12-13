@@ -1,5 +1,4 @@
-// p button hide/show — the client glue (PITFALLS #37: "untested client glue is
-// where the regressions lived").
+// p button hide/show — client glue tests.
 //
 // These load the REAL popup.html/popup.js and content.js into a DOM with a
 // stubbed chrome.* and drive them the way a user would. Two things here have

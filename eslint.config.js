@@ -1,8 +1,8 @@
 // ESLint flat config (eslint v9). Rules applied per file-type so the mixed
 // ESM/browser/extension codebase gets the right environments. `npm run lint`
 // runs ONLY eslint: it parses every file it lints (syntax) AND applies the
-// semantic rules — no-unused-vars / no-undef / no-dupe-keys etc. catch the
-// classes of bug PITFALLS.md warns about. The old separate `node --check`
+// semantic rules — no-unused-vars / no-undef / no-dupe-keys etc. catch common
+// load-order and binding bugs. The old separate `node --check`
 // pass over a hand-maintained file list was one forgotten edit away from
 // false confidence; keep the globs below complete instead.
 import js from '@eslint/js';
@@ -43,8 +43,8 @@ const DEFINES = {
   'extension/toPng.js': { toPng: 'off' },
 };
 
-// The codebase's documented error-swallowing idiom is `catch {}` (PITFALLS:
-// best-effort cleanup must never break a request) — allow exactly that; true
+// The codebase's documented error-swallowing idiom is `catch {}`
+// (best-effort cleanup must never break a request) — allow exactly that; true
 // empty blocks (if/for) still error.
 const ALLOW_EMPTY_CATCH = ['error', { allowEmptyCatch: true }];
 

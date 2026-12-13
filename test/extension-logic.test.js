@@ -1,7 +1,7 @@
 // Extension logic unit tests — no browser, no chrome.*: the pure decision
 // modules (discovery.js, paste-logic.js) are loaded into a VM context and
-// exercised directly. These are the rules behind the port-discovery guessing
-// and the double/4x-paste saga (PITFALLS #5/#6).
+// exercised directly. These are the rules behind port-discovery guessing
+// and multi-attempt paste suppression.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -243,7 +243,7 @@ test('insertedAnywhere: an attachment-chip FILENAME in the page text counts (Dee
   assert.equal(after.logic.insertedAnywhere(after.target, 'proofpipe-99.jpg', base), false, 'a DIFFERENT filename must not count');
 });
 
-test('insertedAnywhere: new <img>, canvas, and blob: URLs each count (PITFALLS #6 full list)', () => {
+test('insertedAnywhere: new <img>, canvas, and blob: URLs each count', () => {
   for (const [key, opts] of [['imgs', { imgs: 1 }], ['canvases', { canvases: 1 }], ['blobs', { blobs: 1 }]]) {
     const baseCtx = domContext({});
     const base = baseCtx.logic.snapshot(baseCtx.target);
@@ -465,7 +465,7 @@ test('extension: the tray drag declares the ORIGINAL media URL and never drags t
   // ...and NO second string format rides along. Chromium on Windows breaks the
   // WHOLE drag when one of several setData() types is DownloadURL (crbug
   // 40459758), and the native image drag's text/uri-list is not missed anyway:
-  // it named a URL only this PC can resolve. See PITFALLS #56.
+  // it named a URL only this PC can resolve.
   // (scanned in the HANDLER, not the file: the header comment discusses the same
   //  API by name, and a guard that a comment can trip is a guard that lies)
   const stringFormats = [...dragstart.matchAll(/setData\('([^']+)'/g)].map(m => m[1]);
@@ -726,8 +726,7 @@ test('extension: Ctrl+Enter transfers a capture straight into the chat', () => {
     'the keyboard path must reuse the auto-paste path whole (target discovery, PNG retry, fallbacks)');
 
   // ...and the affordance is ANNOUNCED: the tooltip, the aria-label and the
-  // resting status line all name it, because a keyboard path nothing advertises
-  // is the "hidden feature" PITFALLS keeps recording
+  // resting status line all name it so the keyboard path stays discoverable.
   assert.ok(contentJs.includes('Ctrl+Enter to paste it into the chat'), 'the aria-label names the shortcut');
   assert.ok(contentJs.includes('press Ctrl+Enter into the chat box'), 'the tooltip names the shortcut');
   assert.match(contentJs, /const IDLE_STATUS = '[^']*Ctrl\+Enter/,

@@ -1,4 +1,4 @@
-// Shared per-suite loopback port plan (PITFALLS #27/#39).
+// Shared per-suite loopback port plan.
 //
 // Every suite owns a DISJOINT range and randomizes WITHIN it, so parallel
 // suites can't collide — with each other OR with unrelated processes holding a

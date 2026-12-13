@@ -1,7 +1,6 @@
 // ProofPipe extension — pure auto-paste decision logic (no DOM, no chrome.*).
-// Extracted from content.js so the rules that caused the double/4x-paste saga
-// (PITFALLS #5/#6) can be unit-tested without a browser: test/
-// extension-logic.test.js runs this file through node:vm.
+// Extracted from content.js so the auto-paste rules can be unit-tested
+// without a browser: test/extension-logic.test.js runs this file through node:vm.
 //
 // Classic script, same reason as discovery.js: content scripts and MV3
 // workers don't module-load, and the test VM shares the file.
@@ -66,7 +65,7 @@ const PPPasteLogic = (() => {
     }
   }
 
-  // Insert-detection snapshot + check (the PITFALLS #6 fix): sites render
+  // Insert-detection snapshot + check: sites render
   // pasted images as editor text, <img>, attachment chips (filename label),
   // canvas previews, or blob: URLs — ALL must be checked, editor length
   // alone false-negatived and fired every escalation (4x paste).

@@ -39,7 +39,7 @@ test('npm start command shape boots (preload wired before server.js)', async () 
   let up = false;
   // 30s (not 15s): the full parallel suite spawns ~8 servers at once and a
   // cold sharp load under that contention once blew the 15s budget — a boot
-  // that lands at 16s is healthy, not failed (PITFALLS #14 flake class).
+  // that lands at 16s is healthy, not failed.
   const end = Date.now() + 30000;
   while (Date.now() < end && !up) {
     if (child.exitCode !== null) break;

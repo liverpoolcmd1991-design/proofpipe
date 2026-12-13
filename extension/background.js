@@ -393,8 +393,7 @@ function isPinnedServerUrl(url) {
 }
 // "alarms" is a REQUIRED manifest permission. Without it chrome.alarms is
 // undefined, and every timer here (badge clear + the relay watchdog) silently
-// no-ops — the failure mode is exactly the invisible-relay death PITFALLS #2
-// warns about. Warn loudly ONCE so a future permission regression shows up in
+// no-ops — causing silent relay death. Warn loudly ONCE so a future permission
 // the service-worker console instead of disappearing.
 let warnedNoAlarms = false;
 function alarmsApi() {

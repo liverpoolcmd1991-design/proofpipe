@@ -15,8 +15,8 @@ const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), '
 const VERSION = `v${PKG_VERSION}`;
 // per-suite port RANGES live in test/port-ranges.js (ONE disjoint table, so a
 // new suite can't silently overlap an existing one), randomized within the
-// range to avoid unrelated apps that hold the exact port — see PITFALLS
-// #27/#39. The retry-on-EADDRINUSE loop below redraws within smoke's own range.
+// range to avoid unrelated apps that hold the exact port.
+// The retry-on-EADDRINUSE loop below redraws within smoke's own range.
 const PORT = pickPort('smoke');
 let BASE = `http://127.0.0.1:${PORT}`; // let: the EADDRINUSE retry below may re-draw the port
 

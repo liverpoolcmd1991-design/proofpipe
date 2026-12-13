@@ -100,7 +100,7 @@ test('phone: the more button describes the panel it opens', { skip: skipOpt }, (
   // a long menu must be scrollable rather than running off a short viewport —
   // but the OS bar must NOT be drawn inside a floating sheet (it reads as a
   // broken nested pane): keep the scroll, hide the rail, and advertise the
-  // overflow with the sheet's own bottom fade instead (PITFALLS #46)
+  // overflow with the sheet's own bottom fade instead.
   const menu = blocksFor('.more-wrap #more-menu');
   assert.match(menu, /max-height\s*:/);
   assert.match(menu, /overflow-y\s*:\s*auto/, 'the scroll stays — the last action must stay reachable');
@@ -337,7 +337,7 @@ test('phone: PC-sent captures and files render as ONE card anatomy', () => {
   assert.match(cssNoComments, /\.media-chip \.chip-meta, \.file-chip \.f-meta\s*\{[^}]*min-width:\s*0/);
   assert.match(cssNoComments, /\.media-chip \.chip-title, \.file-chip \.f-name\s*\{[^}]*text-overflow:\s*ellipsis/);
   assert.match(cssNoComments, /\.media-chip \.chip-sub, \.file-chip \.f-sub\s*\{/);
-  // PC content is BLUE in both cards (DESIGN.md §1 direction identity). The
+  // PC content is BLUE in both cards for clear direction identity. The
   // capture badge was accent green — read as "from this phone" on a PC send.
   assert.match(blocksFor('.chip-badge.pc'), /background:\s*#60a5fa/);
   assert.match(js, /badge\.className = 'chip-badge pc'/, 'the capture card badges PC in blue');
@@ -404,8 +404,8 @@ test('phone: overlays and chips animate on compositor-only properties', () => {
   }
   assert.match(blocksFor('#recent .ok-badge'), /transition:[^;]*transform/, 'tiles acknowledge a press');
   assert.match(cssNoComments, /\.text-chip, \.media-chip, \.file-chip\s*\{[^}]*transition:[^;]*transform/);
-  // the gesture surfaces keep overriding the base transition (PITFALLS #31:
-  // a 1:1 finger-tracking element must not animate what it is tracking)
+  // the gesture surfaces keep overriding the base transition
+  // (a 1:1 finger-tracking element must not animate what it is tracking)
   assert.match(blocksFor('.text-chip.swiping'), /transition:\s*none/);
   assert.match(blocksFor('.text-chip.snap'), /transition:\s*transform/);
   const frames = [...cssNoComments.matchAll(/@keyframes\s+(pp-\w+|chip-in)\s*\{([^}]*)\}/g)];
@@ -533,8 +533,8 @@ test('phone: controls are outlined with --ctl, dividers keep --border', () => {
 });
 
 test('phone: the action stack is one 52px row, not two sub-44px ones', () => {
-  // The old .actions-row held a 36px button and a 38px switch — both under the
-  // 44px floor DESIGN.md §2 mandates — with pill radius on a control.
+  // The old .actions-row held a 36px button and a 38px switch — both under
+  // the 44px touch-target floor — with pill radius on a control.
   assert.doesNotMatch(cssNoComments, /\.actions-row/, 'the pill row is gone');
   assert.match(cssNoComments, /\.secondary-row\s*\{[^}]*grid-template-columns:repeat\(2,\s*1fr\)/);
   assert.match(cssNoComments, /\.alt-btn\.sec\s*\{[^}]*min-height:52px/);
@@ -642,7 +642,7 @@ test('phone: the skeleton occupies the SAME box as the tile it stands in for', (
 });
 
 test('phone: the sheen is a button flourish, not a chip one', () => {
-  // The sweep is the single flourish (DESIGN.md §6). On a chip it streaked light
+  // The sweep is the single button flourish. On a chip it streaked light
   // across the one part of the card that is content — the thumbnail.
   assert.match(cssNoComments, /\.alt-btn::after, \.shutter::after, \.vbtn::after\s*\{/);
   assert.doesNotMatch(cssNoComments, /\.text-chip::after/, 'no sweep over a thumbnail');

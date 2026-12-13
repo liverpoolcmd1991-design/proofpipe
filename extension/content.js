@@ -18,7 +18,7 @@
 //     the FILENAME as text/plain and no file item at all. So the payload this
 //     file used to set — DownloadURL plus a File built over the cached original
 //     — handed an in-page chat box a bare filename: the drag looked broken
-//     because, for the drop, it was. See PITFALLS #56.
+//     because, for the drop, it was.
 // So the drag source is the tile's <img>, and full quality is structural: the
 // image being dragged IS the original. The grid still DISPLAYS the derived 400px
 // thumbnail (that is what keeps opening the tray cheap); the tile the pointer is
@@ -733,7 +733,7 @@
       // it away: the text list was rendered once when the tray opened and never
       // again, so a text sent from the phone while the tray was open never
       // appeared — the one direction this panel exists for. The server publishes
-      // `textId` precisely so a polling client notices (see PITFALLS #59), so the
+      // `textId` precisely so a polling client notices, so the
       // refresh costs no extra request and no second timer.
       if (v && v.textId !== textsVersionId) {
         textsVersionId = v.textId;

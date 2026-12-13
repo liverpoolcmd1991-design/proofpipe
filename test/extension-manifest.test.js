@@ -84,9 +84,8 @@ test('every icon path declared in the manifest exists in extension/', () => {
 });
 
 test('manifest content scripts load the shared modules before their consumers', () => {
-  // PITFALLS #35: an extracted module must be wired into every loader chain
-  // that references it. content.js consumes PPDiscovery + PPPasteLogic + PPFiles
-  // + toPng.
+  // An extracted module must be wired into every loader chain that references it.
+  // content.js consumes PPDiscovery + PPPasteLogic + PPFiles + toPng.
   const scripts = (manifest.content_scripts || []).flatMap(cs => cs.js || []);
   const order = name => scripts.indexOf(name);
   for (const [consumer, deps] of [

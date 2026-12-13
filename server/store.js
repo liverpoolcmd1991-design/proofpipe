@@ -312,7 +312,7 @@ export function createStore(ctx) {
       // - 'capture' (ALL captures, after the thumbnail lands): the grid's PAINT
       //   signal. Tiles added before the thumb exists sit empty until a retry
       //   hits; firing on thumb-ready makes the tile appear fully painted. (This
-      //   event was removed once as "redundant" — it is not: see PITFALLS.md.)
+      //   event was removed once as "redundant" — it is not.)
       if (wantsAuto) notify('capture-ready', capEvent());
       // background thumbnail: queued with bounded concurrency so upload bursts
       // stay smooth; sharp reads from the stored file — the original never sits in JS heap.

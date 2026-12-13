@@ -82,7 +82,5 @@ This generates `data/key.pem` and `data/cert.pem` using `openssl`; restarting Pr
 ## Documentation
 
 * [API.md](API.md) — HTTP & SSE wire contract (verified by `test/api-docs.test.js`)
-* [CONVENTIONS.md](CONVENTIONS.md) — Repository layout, architectural rules, and versioning
-* [PITFALLS.md](PITFALLS.md) — Platform, SQLite, and Chromium MV3 gotchas
 * [CHANGELOG.md](CHANGELOG.md) — Release history
 * [LICENSE](LICENSE) — MIT License
